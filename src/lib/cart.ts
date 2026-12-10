@@ -45,6 +45,9 @@ type CartApiResponse =
       order?: CartOrder | null;
     };
 
+/** Stati in cui l'ordine è ancora "il carrello" del cliente */
+const CART_STATUSES = ["pending", "awaiting_payment"];
+
 function getApiBase() {
   return "/api/store";
 }
@@ -53,7 +56,7 @@ function getAuthHeaders() {
   const token = getStoreToken();
 
   if (!token) {
-    throw new Error("Devi effettuare il login per usare il carrello.");
+    throw new Error("Please log in to use the cart.");
   }
 
   return {
@@ -75,14 +78,21 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => null);
 
-  if (res.status === 401 || res.status === 403) {
+  // Sessione scaduta: esce dall'account
+  if (res.status === 401) {
     clearStoreToken();
     clearStoredCartOrderId();
-    throw new Error("Sessione scaduta. Effettua di nuovo il login.");
+    throw new Error("Your session has expired. Please log in again.");
+  }
+
+  // Ordine non tuo o non più modificabile: si riparte con un carrello nuovo
+  if (res.status === 403) {
+    clearStoredCartOrderId();
+    throw new Error("This cart is no longer available. Please try again.");
   }
 
   if (!res.ok) {
-    const message = data?.message || data?.error || "Errore richiesta carrello";
+    const message = data?.message || data?.error || "Cart request failed.";
     throw new Error(message);
   }
 
@@ -124,6 +134,10 @@ function extractOrder(payload: CartApiResponse | null): CartOrder | null {
   if ("data" in payload && payload.data && isCartOrder(payload.data)) return payload.data;
   if ("order" in payload && payload.order && isCartOrder(payload.order)) return payload.order;
   return null;
+}
+
+export function isOrderStillCart(order: CartOrder | null): boolean {
+  return !!order && CART_STATUSES.includes(String(order.status ?? "pending"));
 }
 
 export function getCartItemUnitPrice(item: CartItem): number {
@@ -171,7 +185,7 @@ export async function createCart(): Promise<CartOrder> {
   const order = extractOrder(result);
 
   if (!order?.id) {
-    throw new Error("Impossibile creare il carrello.");
+    throw new Error("Could not create the cart.");
   }
 
   setStoredCartOrderId(order.id);
@@ -183,7 +197,7 @@ export async function getCart(orderId: number): Promise<CartOrder> {
   const order = extractOrder(result);
 
   if (!order?.id) {
-    throw new Error("Carrello non trovato.");
+    throw new Error("Cart not found.");
   }
 
   return order;
@@ -194,7 +208,14 @@ export async function ensureCart(): Promise<CartOrder> {
 
   if (storedId) {
     try {
-      return await getCart(storedId);
+      const existing = await getCart(storedId);
+
+      // Se l'ordine salvato è già stato pagato (o annullato), non è più un carrello
+      if (isOrderStillCart(existing)) {
+        return existing;
+      }
+
+      clearStoredCartOrderId();
     } catch {
       clearStoredCartOrderId();
     }
@@ -222,7 +243,7 @@ export async function addCartItem(params: {
   const order = extractOrder(result);
 
   if (!order?.id) {
-    throw new Error("Impossibile aggiungere il prodotto.");
+    throw new Error("Could not add the product.");
   }
 
   setStoredCartOrderId(order.id);
@@ -237,9 +258,14 @@ export async function removeCartItem(orderId: number, itemId: number): Promise<C
   const order = extractOrder(result);
 
   if (!order?.id) {
-    throw new Error("Impossibile rimuovere il prodotto.");
+    throw new Error("Could not remove the product.");
   }
 
   setStoredCartOrderId(order.id);
   return order;
+}
+
+/** Annulla il pagamento in corso: il carrello torna modificabile */
+export async function cancelCheckout(orderId: number): Promise<void> {
+  await apiFetch(`/stripe/checkout/${orderId}/cancel`, { method: "POST" });
 }

@@ -31,21 +31,37 @@ type ProductResponse = {
   data: Product | null;
 };
 
-function formatPrice(value: number | string | null | undefined) {
-  if (value === null || value === undefined || value === "") {
-    return "Price unavailable";
-  }
-
+function toNumber(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
   const numeric = typeof value === "string" ? Number(value) : value;
+  return Number.isNaN(numeric) ? null : numeric;
+}
 
-  if (Number.isNaN(numeric)) {
-    return String(value);
+function formatPrice(value: number | string | null | undefined) {
+  const numeric = toNumber(value);
+
+  if (numeric === null) {
+    return "Price unavailable";
   }
 
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "EUR",
   }).format(numeric);
+}
+
+/** Stessa regola del backend: prezzo della variante, altrimenti prezzo base + costo aggiuntivo */
+function variantPrice(
+  variant: ProductVariant,
+  basePrice: number | string | null | undefined
+): number | null {
+  const override = toNumber(variant.price);
+  if (override !== null) return override;
+
+  const base = toNumber(basePrice) ?? 0;
+  const extra = toNumber(variant.additional_cost) ?? 0;
+
+  return base + extra;
 }
 
 export default async function ProductDetailPage({
@@ -69,7 +85,9 @@ export default async function ProductDetailPage({
   }
 
   const basePrice = product.price ?? product.base_price;
-  const isAvailable = product.is_active !== false;
+  const isDigital = product.type === "digital";
+  const isSoldOut = isDigital && product.has_keys === false;
+  const isAvailable = product.is_active !== false && !isSoldOut;
 
   return (
     <div className="container" style={{ paddingTop: 40, paddingBottom: 70 }}>
@@ -178,17 +196,18 @@ export default async function ProductDetailPage({
           >
             <div>
               <strong>Status:</strong>{" "}
-              {isAvailable ? "Available" : "Unavailable"}
+              {isSoldOut ? "Sold out" : isAvailable ? "Available" : "Unavailable"}
             </div>
 
             <div>
               <strong>Type:</strong> {product.type ?? "N/A"}
             </div>
 
-            <div>
-              <strong>Digital keys:</strong>{" "}
-              {product.has_keys ? "Included" : "No"}
-            </div>
+            {isDigital ? (
+              <div>
+                <strong>Delivery:</strong> digital key, available in your account right after payment
+              </div>
+            ) : null}
           </div>
 
           {product.variants && product.variants.length > 0 ? (
@@ -212,31 +231,24 @@ export default async function ProductDetailPage({
                       <strong>{variant.name}</strong>
                     </div>
 
-                    <div>
-                      {formatPrice(
-                        variant.price ?? variant.additional_cost ?? basePrice
-                      )}
-                    </div>
+                    <div>{formatPrice(variantPrice(variant, basePrice))}</div>
                   </div>
                 ))}
               </div>
             </div>
-          ) : (
-            <div
-              style={{
-                marginBottom: 24,
-                color: "rgba(255,255,255,0.65)",
-              }}
-            >
-              No variants available for this product.
-            </div>
-          )}
+          ) : null}
 
           <AddToCartButton
             productId={product.id}
             disabled={!isAvailable}
             variants={product.variants ?? []}
           />
+
+          {isSoldOut ? (
+            <p style={{ marginTop: 12, color: "#ff6b81" }}>
+              This product is currently sold out.
+            </p>
+          ) : null}
         </section>
       </div>
     </div>
