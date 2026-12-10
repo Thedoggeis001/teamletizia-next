@@ -1,14 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   OrderKey,
   UserOrder,
   formatOrderDate,
   formatOrderPrice,
   getOrder,
+  getOrderItemSubtotal,
+  getOrderItemUnitPrice,
   getOrderKeys,
+  getOrderPaidDate,
+  getOrderStatusLabel,
+  getPaymentLabel,
+  isStripePayment,
+  toNumber,
 } from "@/lib/orders";
 import { isStoreLoggedIn } from "@/lib/storeAuth";
 
@@ -16,96 +23,40 @@ type OrderDetailClientProps = {
   orderId: number;
 };
 
-type LooseRecord = Record<string, unknown>;
-type LooseOrder = UserOrder & LooseRecord;
+function CopyKeyButton({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
 
-function getString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
 
-function getNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function getArray(value: unknown): LooseRecord[] {
-  return Array.isArray(value) ? (value as LooseRecord[]) : [];
-}
-
-function extractItems(order: LooseOrder): LooseRecord[] {
   return (
-    getArray(order.items) ||
-    getArray(order.order_items) ||
-    getArray(order.lines) ||
-    getArray(order.products) ||
-    []
+    <button type="button" className="btn" onClick={copy}>
+      {copied ? "Copied!" : "Copy"}
+    </button>
   );
 }
 
-function itemTitle(item: LooseRecord): string {
-  const product =
-    item.product && typeof item.product === "object"
-      ? (item.product as LooseRecord)
-      : null;
-
-  return (
-    getString(product?.name) ||
-    getString(item.product_name) ||
-    getString(item.name) ||
-    getString(item.title) ||
-    getString(item.product_title) ||
-    "Prodotto"
-  );
-}
-
-function itemVariant(item: LooseRecord): string | null {
-  const variant =
-    item.variant && typeof item.variant === "object"
-      ? (item.variant as LooseRecord)
-      : null;
-
-  return (
-    getString(variant?.name) ||
-    getString(item.variant_name) ||
-    getString(item.variant) ||
-    getString(item.option_name) ||
-    null
-  );
-}
-
-function itemQuantity(item: LooseRecord): number | null {
-  return getNumber(item.quantity) || getNumber(item.qty) || null;
-}
-
-function itemPrice(item: LooseRecord): string | null {
-  const raw =
-    getNumber(item.price) ??
-    getNumber(item.unit_price) ??
-    getNumber(item.total_price);
-
-  return raw !== null ? formatOrderPrice(raw) : null;
-}
-
-export default function OrderDetailClient({
-  orderId,
-}: OrderDetailClientProps) {
-  const [order, setOrder] = useState<LooseOrder | null>(null);
+export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
+  const [order, setOrder] = useState<UserOrder | null>(null);
   const [digitalKeys, setDigitalKeys] = useState<OrderKey[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loggedIn, setLoggedIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const loggedIn = isStoreLoggedIn();
 
   useEffect(() => {
     let mounted = true;
 
     async function load() {
-      setLoading(true);
-      setError(null);
-
-      if (!loggedIn) {
+      if (!isStoreLoggedIn()) {
         if (mounted) {
-          setOrder(null);
-          setDigitalKeys([]);
+          setLoggedIn(false);
           setLoading(false);
         }
         return;
@@ -119,15 +70,15 @@ export default function OrderDetailClient({
 
         if (!mounted) return;
 
-        setOrder(orderData as LooseOrder);
+        setLoggedIn(true);
+        setOrder(orderData);
         setDigitalKeys(Array.isArray(keysData) ? keysData : []);
       } catch (err) {
         if (!mounted) return;
+        setLoggedIn(true);
         setOrder(null);
         setDigitalKeys([]);
-        setError(
-          err instanceof Error ? err.message : "Errore caricamento dettaglio ordine"
-        );
+        setError(err instanceof Error ? err.message : "Could not load this order.");
       } finally {
         if (mounted) setLoading(false);
       }
@@ -138,32 +89,23 @@ export default function OrderDetailClient({
     return () => {
       mounted = false;
     };
-  }, [loggedIn, orderId]);
-
-  const items = useMemo(() => (order ? extractItems(order) : []), [order]);
+  }, [orderId]);
 
   if (loading) {
     return (
-      <div className="rounded-[28px] border border-white/10 bg-white/[0.03] p-6">
-        <p className="text-white/70">Caricamento dettaglio ordine...</p>
+      <div className="card" style={{ padding: 24 }}>
+        <p className="muted" style={{ margin: 0 }}>Loading order...</p>
       </div>
     );
   }
 
   if (!loggedIn) {
     return (
-      <div className="rounded-[28px] border border-white/10 bg-gradient-to-b from-white/[0.05] to-white/[0.03] p-6">
-        <h2 className="text-2xl font-bold text-white">Login richiesto</h2>
-        <p className="mt-3 max-w-2xl text-white/70">
-          Effettua il login nello shop per visualizzare il dettaglio ordine e le
-          eventuali key digitali.
-        </p>
-
-        <Link
-          href="/shop"
-          className="mt-5 inline-flex rounded-xl border border-pink-500/40 bg-pink-500/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-pink-500/20"
-        >
-          Vai allo shop
+      <div className="card" style={{ padding: 24 }}>
+        <h2 style={{ marginTop: 0 }}>Login required</h2>
+        <p className="muted">Log in to the shop to see this order and your digital keys.</p>
+        <Link href="/shop" className="btn btn-primary">
+          Go to the shop
         </Link>
       </div>
     );
@@ -171,145 +113,166 @@ export default function OrderDetailClient({
 
   if (error || !order) {
     return (
-      <div className="rounded-[28px] border border-red-500/20 bg-red-500/5 p-6">
-        <h2 className="text-2xl font-bold text-white">Dettaglio non disponibile</h2>
-        <p className="mt-3 text-red-300">{error ?? "Ordine non trovato."}</p>
-
-        <Link
-          href="/account/orders"
-          className="mt-5 inline-flex rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10"
-        >
-          Torna ai miei ordini
+      <div className="card" style={{ padding: 24 }}>
+        <h2 style={{ marginTop: 0 }}>Order not available</h2>
+        <p style={{ color: "#ff6b81" }}>{error ?? "Order not found."}</p>
+        <Link href="/account/orders" className="btn">
+          Back to my orders
         </Link>
       </div>
     );
   }
 
+  const items = order.items ?? [];
+  const discount = toNumber(order.discount_amount) ?? 0;
+  const realPayment = isStripePayment(order);
+
   return (
-    <div className="grid gap-6">
-      <section className="rounded-[28px] border border-pink-500/18 bg-[#0f0f12] p-6 shadow-[0_16px_38px_rgba(0,0,0,0.28)]">
-        <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-3xl font-bold text-white">Ordine #{order.id}</h2>
+    <div style={{ display: "grid", gap: 24 }}>
+      <section className="card" style={{ padding: 24 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            gap: 16,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0, fontSize: 30 }}>Order #{order.id}</h2>
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              {getOrderStatusLabel(order.status)}
+            </p>
+          </div>
 
-              <span
-                className={`rounded-full px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] ${
-                  order.status === "paid"
-                    ? "border border-green-400/20 bg-green-500/10 text-green-300"
-                    : "border border-pink-400/20 bg-pink-500/10 text-pink-200"
-                }`}
-              >
-                {order.status ?? "-"}
-              </span>
-            </div>
+          <Link href="/account/orders" className="btn">
+            Back to my orders
+          </Link>
+        </div>
 
-            <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              <div className="rounded-[20px] border border-white/8 bg-black/20 px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-white/38">
-                  Totale
-                </p>
-                <p className="mt-1 text-lg font-semibold text-pink-200">
-                  {formatOrderPrice(order.total_amount)}
-                </p>
-              </div>
-
-              <div className="rounded-[20px] border border-white/8 bg-black/20 px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-white/38">
-                  Creato
-                </p>
-                <p className="mt-1 text-sm font-medium text-white/72">
-                  {formatOrderDate(order.created_at)}
-                </p>
-              </div>
-
-              <div className="rounded-[20px] border border-white/8 bg-black/20 px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-white/38">
-                  Stato ordine
-                </p>
-                <p className="mt-1 text-sm font-medium text-white/72">
-                  {order.status ?? "-"}
-                </p>
-              </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: 12,
+            marginTop: 20,
+          }}
+        >
+          <div className="card" style={{ padding: 14 }}>
+            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Total</div>
+            <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+              {formatOrderPrice(order.total_amount)}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center">
-            <Link
-              href="/account/orders"
-              className="inline-flex rounded-2xl border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
-            >
-              Torna agli ordini
-            </Link>
+          <div className="card" style={{ padding: 14 }}>
+            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Paid on</div>
+            <div style={{ marginTop: 4 }}>{formatOrderDate(getOrderPaidDate(order))}</div>
+          </div>
+
+          <div className="card" style={{ padding: 14 }}>
+            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Payment</div>
+            <div style={{ marginTop: 4, color: realPayment ? "#7dff9b" : "rgba(255,255,255,0.55)" }}>
+              {getPaymentLabel(order)}
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="rounded-[28px] border border-white/10 bg-gradient-to-b from-white/[0.05] to-white/[0.03] p-6">
-        <h3 className="text-2xl font-bold text-white">Prodotti acquistati</h3>
+      <section className="card" style={{ padding: 24 }}>
+        <h3 style={{ marginTop: 0 }}>Products</h3>
 
         {items.length === 0 ? (
-          <p className="mt-4 text-white/70">Nessun dettaglio prodotto disponibile.</p>
+          <p className="muted">No product details available.</p>
         ) : (
-          <div className="mt-5 grid gap-4">
-            {items.map((item, index) => (
+          <div style={{ display: "grid", gap: 12 }}>
+            {items.map((item) => (
               <article
-                key={`${itemTitle(item)}-${index}`}
-                className="rounded-[22px] border border-white/8 bg-black/20 p-4"
+                key={item.id}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.08)",
+                  borderRadius: 14,
+                  padding: 14,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap",
+                }}
               >
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h4 className="text-lg font-semibold text-white">
-                      {itemTitle(item)}
-                    </h4>
-
-                    {itemVariant(item) ? (
-                      <p className="mt-1 text-sm text-white/65">
-                        Variante: {itemVariant(item)}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="flex flex-wrap gap-3 text-sm text-white/70">
-                    {itemQuantity(item) !== null ? (
-                      <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
-                        Qtà: {itemQuantity(item)}
-                      </span>
-                    ) : null}
-
-                    {itemPrice(item) ? (
-                      <span className="rounded-full border border-pink-500/20 bg-pink-500/10 px-3 py-1 text-pink-200">
-                        {itemPrice(item)}
-                      </span>
-                    ) : null}
+                <div>
+                  <strong>{item.product?.name ?? "Product"}</strong>
+                  {item.variant ? (
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      Variant: {item.variant.name}
+                    </div>
+                  ) : null}
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    {item.quantity} × {formatOrderPrice(getOrderItemUnitPrice(item))}
                   </div>
                 </div>
+
+                <strong>{formatOrderPrice(getOrderItemSubtotal(item))}</strong>
               </article>
             ))}
+
+            {discount > 0 ? (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="muted">Discount</span>
+                <strong>- {formatOrderPrice(discount)}</strong>
+              </div>
+            ) : null}
           </div>
         )}
       </section>
 
-      <section className="rounded-[28px] border border-white/10 bg-gradient-to-b from-white/[0.05] to-white/[0.03] p-6">
-        <h3 className="text-2xl font-bold text-white">Key digitali</h3>
+      <section className="card" style={{ padding: 24 }}>
+        <h3 style={{ marginTop: 0 }}>Digital keys</h3>
 
         {digitalKeys.length === 0 ? (
-          <p className="mt-4 text-white/70">
-            Nessuna key digitale associata a questo ordine.
-          </p>
+          <p className="muted">No digital keys for this order.</p>
         ) : (
-          <div className="mt-5 grid gap-4">
+          <div style={{ display: "grid", gap: 12 }}>
             {digitalKeys.map((entry) => (
               <article
                 key={entry.id}
-                className="rounded-[22px] border border-green-500/18 bg-green-500/[0.05] p-4"
+                style={{
+                  border: "1px solid rgba(125,255,155,0.25)",
+                  background: "rgba(125,255,155,0.05)",
+                  borderRadius: 14,
+                  padding: 14,
+                }}
               >
-                <p className="text-sm uppercase tracking-[0.16em] text-green-200/75">
-                  {entry.product?.name ?? "Key digitale"}
-                </p>
-                <p className="mt-2 break-all rounded-xl border border-white/10 bg-black/25 px-4 py-3 font-mono text-sm text-white">
-                  {entry.key_value}
-                </p>
+                <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>
+                  {entry.product?.name ?? "Digital key"}
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 12,
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    marginTop: 8,
+                  }}
+                >
+                  <code
+                    style={{
+                      wordBreak: "break-all",
+                      fontSize: 15,
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      background: "rgba(0,0,0,0.3)",
+                      border: "1px solid rgba(255,255,255,0.1)",
+                      flex: 1,
+                    }}
+                  >
+                    {entry.key_value}
+                  </code>
+
+                  <CopyKeyButton value={entry.key_value} />
+                </div>
               </article>
             ))}
           </div>

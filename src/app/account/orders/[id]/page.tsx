@@ -31,7 +31,7 @@ export default async function AccountOrderDetailPage({
         </p>
 
         <h1 style={{ margin: "0 0 12px", fontSize: 44, lineHeight: 1.1 }}>
-          Dettaglio ordine
+          Order details
         </h1>
 
         <p
@@ -42,7 +42,7 @@ export default async function AccountOrderDetailPage({
             lineHeight: 1.6,
           }}
         >
-          Prodotti acquistati, pagamento e key digitali associate.
+          Products, payment and digital keys for this order
         </p>
       </section>
 

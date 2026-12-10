@@ -8,10 +8,9 @@ export default function AccountOrdersPage() {
       <section className="orders-hero">
         <div className="orders-hero-inner">
           <p className="orders-kicker">Account</p>
-          <h1>I miei ordini</h1>
+          <h1>My orders</h1>
           <p className="orders-subtitle">
-            Qui trovi tutti i tuoi acquisti, i dettagli degli ordini completati e
-            le informazioni relative ai prodotti digitali acquistati.
+            All your purchases, with payment details and your digital keys.
           </p>
         </div>
       </section>

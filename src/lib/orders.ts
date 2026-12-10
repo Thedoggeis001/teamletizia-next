@@ -28,7 +28,9 @@ export type UserOrder = {
   id: number;
   status?: string | null;
   total_amount?: number | string | null;
+  discount_amount?: number | string | null;
   payment_reference?: string | null;
+  paid_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
   items?: OrderItem[];
@@ -65,7 +67,7 @@ function getAuthHeaders() {
   const token = getStoreToken();
 
   if (!token) {
-    throw new Error("Login richiesto");
+    throw new Error("Please log in to see your orders.");
   }
 
   return {
@@ -100,19 +102,27 @@ async function ordersFetch<T>(path: string): Promise<T> {
 
   const data = await res.json().catch(() => null);
 
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     clearStoreToken();
-    throw new Error("Sessione scaduta. Effettua di nuovo il login.");
+    throw new Error("Your session has expired. Please log in again.");
+  }
+
+  if (res.status === 403) {
+    throw new Error("You don't have access to this order.");
+  }
+
+  if (res.status === 404) {
+    throw new Error("Order not found.");
   }
 
   if (!res.ok) {
-    throw new Error(data?.message || data?.error || "Errore caricamento ordini");
+    throw new Error(data?.message || data?.error || "Could not load your orders.");
   }
 
   const extracted = extractPayload<T>(data);
 
   if (extracted === null || extracted === undefined) {
-    throw new Error("Risposta ordini non valida.");
+    throw new Error("Invalid response.");
   }
 
   return extracted;
@@ -130,13 +140,21 @@ export async function getOrderKeys(orderId: number): Promise<OrderKey[]> {
   return ordersFetch<OrderKey[]>(`/orders/${orderId}/keys`);
 }
 
-export function formatOrderPrice(value: number | string | null | undefined) {
-  const numeric = typeof value === "string" ? Number(value) : Number(value ?? 0);
+/* =======================
+ * HELPERS
+ * ======================= */
 
-  return new Intl.NumberFormat("it-IT", {
+export function toNumber(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = typeof value === "string" ? Number(value) : value;
+  return Number.isNaN(numeric) ? null : numeric;
+}
+
+export function formatOrderPrice(value: number | string | null | undefined) {
+  return new Intl.NumberFormat("en-IE", {
     style: "currency",
     currency: "EUR",
-  }).format(Number.isNaN(numeric) ? 0 : numeric);
+  }).format(toNumber(value) ?? 0);
 }
 
 export function formatOrderDate(value: string | null | undefined) {
@@ -146,8 +164,51 @@ export function formatOrderDate(value: string | null | undefined) {
 
   if (Number.isNaN(date.getTime())) return value;
 
-  return new Intl.DateTimeFormat("it-IT", {
+  return new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+/** Data in cui l'ordine è stato pagato (per gli ordini vecchi, l'ultimo aggiornamento) */
+export function getOrderPaidDate(order: UserOrder): string | null {
+  if (order.paid_at) return order.paid_at;
+  if (order.status === "paid") return order.updated_at ?? order.created_at ?? null;
+  return null;
+}
+
+/** Pagamento vero tramite Stripe (i riferimenti Stripe iniziano con pi_ o cs_) */
+export function isStripePayment(order: UserOrder): boolean {
+  const ref = order.payment_reference ?? "";
+  return ref.startsWith("pi_") || ref.startsWith("cs_");
+}
+
+export function getPaymentLabel(order: UserOrder): string {
+  if (order.status !== "paid") return "-";
+  return isStripePayment(order) ? "Card (Stripe)" : "Test payment (not charged)";
+}
+
+export function getOrderStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case "paid":
+      return "Paid";
+    case "pending":
+      return "In cart";
+    case "awaiting_payment":
+      return "Awaiting payment";
+    case "failed":
+      return "Payment failed";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return status ?? "-";
+  }
+}
+
+export function getOrderItemUnitPrice(item: OrderItem): number {
+  return toNumber(item.unit_price) ?? 0;
+}
+
+export function getOrderItemSubtotal(item: OrderItem): number {
+  return toNumber(item.subtotal) ?? getOrderItemUnitPrice(item) * Number(item.quantity || 0);
 }
