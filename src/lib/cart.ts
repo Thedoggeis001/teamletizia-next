@@ -243,24 +243,3 @@ export async function removeCartItem(orderId: number, itemId: number): Promise<C
   setStoredCartOrderId(order.id);
   return order;
 }
-
-export async function checkoutCart(
-  orderId: number,
-  paymentReference: string
-): Promise<CartOrder> {
-  const result = await apiFetch<CartApiResponse>(`/cart/${orderId}/checkout`, {
-    method: "POST",
-    body: JSON.stringify({
-      payment_reference: paymentReference,
-    }),
-  });
-
-  const order = extractOrder(result);
-
-  if (!order?.id) {
-    throw new Error("Checkout fallito.");
-  }
-
-  clearStoredCartOrderId();
-  return order;
-}
