@@ -8,8 +8,10 @@ import {
   formatOrderDate,
   formatOrderPrice,
   getOrder,
+  getOrderItemName,
   getOrderItemSubtotal,
   getOrderItemUnitPrice,
+  getOrderItemVariantName,
   getOrderKeys,
   getOrderPaidDate,
   getOrderStatusLabel,
@@ -127,6 +129,13 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
   const discount = toNumber(order.discount_amount) ?? 0;
   const realPayment = isStripePayment(order);
 
+  /** Nome da mostrare sopra una key: quello salvato nell'ordine, se c'è */
+  function getKeyProductName(entry: OrderKey): string {
+    const item = items.find((i) => i.product_id === entry.product_id);
+    if (item) return getOrderItemName(item);
+    return entry.product?.name ?? "Digital key";
+  }
+
   return (
     <div style={{ display: "grid", gap: 24 }}>
       <section className="card" style={{ padding: 24 }}>
@@ -187,34 +196,38 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
           <p className="muted">No product details available.</p>
         ) : (
           <div style={{ display: "grid", gap: 12 }}>
-            {items.map((item) => (
-              <article
-                key={item.id}
-                style={{
-                  border: "1px solid rgba(255,255,255,0.08)",
-                  borderRadius: 14,
-                  padding: 14,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div>
-                  <strong>{item.product?.name ?? "Product"}</strong>
-                  {item.variant ? (
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Variant: {item.variant.name}
-                    </div>
-                  ) : null}
-                  <div className="muted" style={{ marginTop: 4 }}>
-                    {item.quantity} × {formatOrderPrice(getOrderItemUnitPrice(item))}
-                  </div>
-                </div>
+            {items.map((item) => {
+              const variantName = getOrderItemVariantName(item);
 
-                <strong>{formatOrderPrice(getOrderItemSubtotal(item))}</strong>
-              </article>
-            ))}
+              return (
+                <article
+                  key={item.id}
+                  style={{
+                    border: "1px solid rgba(255,255,255,0.08)",
+                    borderRadius: 14,
+                    padding: 14,
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <strong>{getOrderItemName(item)}</strong>
+                    {variantName ? (
+                      <div className="muted" style={{ marginTop: 4 }}>
+                        Variant: {variantName}
+                      </div>
+                    ) : null}
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {item.quantity} × {formatOrderPrice(getOrderItemUnitPrice(item))}
+                    </div>
+                  </div>
+
+                  <strong>{formatOrderPrice(getOrderItemSubtotal(item))}</strong>
+                </article>
+              );
+            })}
 
             {discount > 0 ? (
               <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -244,7 +257,7 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
                 }}
               >
                 <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>
-                  {entry.product?.name ?? "Digital key"}
+                  {getKeyProductName(entry)}
                 </div>
 
                 <div

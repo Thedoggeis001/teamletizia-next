@@ -17,9 +17,15 @@ export type OrderVariant = {
 
 export type OrderItem = {
   id: number;
+  product_id?: number | null;
+  product_variant_id?: number | null;
   quantity: number;
   unit_price?: number | string | null;
   subtotal?: number | string | null;
+  /** Nome del prodotto salvato al momento del pagamento */
+  product_name?: string | null;
+  /** Nome della variante salvato al momento del pagamento */
+  variant_name?: string | null;
   product?: OrderProduct | null;
   variant?: OrderVariant | null;
 };
@@ -203,6 +209,16 @@ export function getOrderStatusLabel(status: string | null | undefined): string {
     default:
       return status ?? "-";
   }
+}
+
+/** Nome del prodotto come era al momento dell'acquisto (se manca, quello attuale) */
+export function getOrderItemName(item: OrderItem): string {
+  return item.product_name || item.product?.name || "Product";
+}
+
+/** Nome della variante come era al momento dell'acquisto (se manca, quello attuale) */
+export function getOrderItemVariantName(item: OrderItem): string | null {
+  return item.variant_name || item.variant?.name || null;
 }
 
 export function getOrderItemUnitPrice(item: OrderItem): number {
