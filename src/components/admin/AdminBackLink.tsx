@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 const LABELS: Record<string, string> = {
   "/admin": "Dashboard",
   "/admin/coupons": "Coupon",
+  "/admin/shipping": "Spedizioni",
   "/admin/store-products": "Prodotti",
   "/admin/news": "News",
 };
