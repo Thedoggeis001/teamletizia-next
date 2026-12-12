@@ -11,6 +11,7 @@ type Product = {
   type: string;
   image_url?: string | null;
   is_active: boolean;
+  weight_grams?: number | null;
 };
 
 type LaravelPaginatedProducts = {
@@ -96,29 +97,15 @@ export default async function AdminStoreProductsPage() {
         </div>
 
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Link
-            href="/admin/coupons"
-            style={{
-              display: "inline-block",
-              padding: "10px 16px",
-              border: "1px solid rgba(255,255,255,0.25)",
-              borderRadius: 8,
-              textDecoration: "none",
-            }}
-          >
+          <Link href="/admin/coupons" style={secondaryButtonStyle}>
             Coupon
           </Link>
 
-          <Link
-            href="/admin/store-products/new"
-            style={{
-              display: "inline-block",
-              padding: "10px 16px",
-              border: "1px solid #ff0a78",
-              borderRadius: 8,
-              textDecoration: "none",
-            }}
-          >
+          <Link href="/admin/shipping" style={secondaryButtonStyle}>
+            Spedizioni
+          </Link>
+
+          <Link href="/admin/store-products/new" style={primaryButtonStyle}>
             + Nuovo prodotto
           </Link>
         </div>
@@ -198,7 +185,21 @@ export default async function AdminStoreProductsPage() {
                   </td>
 
                   <td style={tdStyle}>€ {product.base_price}</td>
-                  <td style={tdStyle}>{product.type}</td>
+
+                  <td style={tdStyle}>
+                    {product.type}
+                    {product.type === "physical" ? (
+                      product.weight_grams ? (
+                        <div style={{ opacity: 0.6, fontSize: 13, marginTop: 4 }}>
+                          {product.weight_grams} g
+                        </div>
+                      ) : (
+                        <div style={{ color: "#ff6b81", fontSize: 13, marginTop: 4 }}>
+                          Peso mancante
+                        </div>
+                      )
+                    ) : null}
+                  </td>
 
                   <td style={tdStyle}>
                     <span
@@ -277,4 +278,20 @@ const linkStyle: React.CSSProperties = {
   border: "1px solid rgba(255,255,255,0.18)",
   borderRadius: 8,
   padding: "6px 10px",
+};
+
+const secondaryButtonStyle: React.CSSProperties = {
+  display: "inline-block",
+  padding: "10px 16px",
+  border: "1px solid rgba(255,255,255,0.25)",
+  borderRadius: 8,
+  textDecoration: "none",
+};
+
+const primaryButtonStyle: React.CSSProperties = {
+  display: "inline-block",
+  padding: "10px 16px",
+  border: "1px solid #ff0a78",
+  borderRadius: 8,
+  textDecoration: "none",
 };

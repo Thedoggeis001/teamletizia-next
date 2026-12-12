@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import ImageUploadClient from "@/components/admin/ImageUploadClient";
 
-
 type CreateProductError = {
   ok?: boolean;
   error?: string;
@@ -16,6 +15,23 @@ type CreateProductError = {
   };
 };
 
+function formatKg(grams: number): string {
+  return `${(grams / 1000).toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`;
+}
+
+/** Restituisce un messaggio di errore, oppure null se il peso va bene */
+function weightError(weight: string): string | null {
+  if (weight.trim() === "") return "Il peso è obbligatorio per i prodotti fisici.";
+
+  const value = Number(weight);
+
+  if (!Number.isInteger(value)) return "Il peso deve essere un numero intero di grammi.";
+  if (value < 1) return "Il peso deve essere almeno 1 grammo.";
+  if (value > 100000) return "Il peso non può superare 100000 grammi (100 kg).";
+
+  return null;
+}
+
 export default function NewStoreProductPage() {
   const router = useRouter();
 
@@ -25,18 +41,19 @@ export default function NewStoreProductPage() {
   const [type, setType] = useState("digital");
   const [imageUrl, setImageUrl] = useState("");
   const [isActive, setIsActive] = useState(true);
+  const [weight, setWeight] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const isPhysical = type === "physical";
+  const weightProblem = isPhysical ? weightError(weight) : null;
 
   function formatError(data: CreateProductError | null): string {
     if (!data) return "Errore creazione prodotto";
 
     if (data.laravelBody?.errors) {
-      const lines = Object.entries(data.laravelBody.errors)
-        .flatMap(([field, msgs]) => msgs.map((msg) => `${field}: ${msg}`))
-        .join(" | ");
-
+      const lines = Object.values(data.laravelBody.errors).flat().join(" | ");
       if (lines) return lines;
     }
 
@@ -48,8 +65,14 @@ export default function NewStoreProductPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
     setError(null);
+
+    if (weightProblem) {
+      setError(weightProblem);
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const res = await fetch("/api/admin/store-products", {
@@ -64,6 +87,8 @@ export default function NewStoreProductPage() {
           type,
           image_url: imageUrl.trim() || null,
           is_active: isActive,
+          // Obbligatorio per i fisici; i digitali non hanno peso
+          weight_grams: isPhysical ? Number(weight) : null,
         }),
       });
 
@@ -89,31 +114,34 @@ export default function NewStoreProductPage() {
     <main style={{ maxWidth: 720, margin: "40px auto", padding: "0 16px" }}>
       <h1>Nuovo prodotto store</h1>
 
-      <form onSubmit={onSubmit} style={{ display: "grid", gap: 12, marginTop: 20 }}>
-        <div style={{ display: "grid", gap: 6 }}>
+      <form onSubmit={onSubmit} style={{ display: "grid", gap: 14, marginTop: 20 }}>
+        <div style={fieldStyle}>
           <label htmlFor="name">Nome</label>
           <input
             id="name"
+            className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
           />
         </div>
 
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={fieldStyle}>
           <label htmlFor="description">Descrizione</label>
           <textarea
             id="description"
+            className="textarea"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={5}
           />
         </div>
 
-        <div style={{ display: "grid", gap: 6 }}>
-          <label htmlFor="basePrice">Prezzo base</label>
+        <div style={fieldStyle}>
+          <label htmlFor="basePrice">Prezzo base (€)</label>
           <input
             id="basePrice"
+            className="input"
             type="number"
             step="0.01"
             min="0"
@@ -123,15 +151,34 @@ export default function NewStoreProductPage() {
           />
         </div>
 
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={fieldStyle}>
           <label htmlFor="type">Tipo</label>
-          <select id="type" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="digital">digital</option>
-            <option value="physical">physical</option>
+          <select id="type" className="input" value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="digital">digital (key)</option>
+            <option value="physical">physical (da spedire)</option>
           </select>
         </div>
 
-        <div style={{ display: "grid", gap: 6 }}>
+        {isPhysical ? (
+          <div style={fieldStyle}>
+            <label htmlFor="weight">Peso per la spedizione (grammi) *</label>
+            <input
+              id="weight"
+              className="input"
+              inputMode="numeric"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value.replace(/[^\d]/g, ""))}
+              placeholder="Es. 450"
+              required
+              aria-invalid={weightProblem ? true : undefined}
+            />
+            <span style={weightProblem ? warningStyle : hintStyle}>
+              {weightProblem ?? `= ${formatKg(Number(weight))}, imballaggio compreso.`}
+            </span>
+          </div>
+        ) : null}
+
+        <div style={fieldStyle}>
           <label>Immagine prodotto</label>
           <ImageUploadClient
             value={imageUrl || null}
@@ -140,10 +187,11 @@ export default function NewStoreProductPage() {
           />
         </div>
 
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={fieldStyle}>
           <label htmlFor="imageUrl">Image URL</label>
           <input
             id="imageUrl"
+            className="input"
             value={imageUrl}
             onChange={(e) => setImageUrl(e.target.value)}
             placeholder="https://..."
@@ -159,16 +207,20 @@ export default function NewStoreProductPage() {
           Prodotto attivo
         </label>
 
-        <button type="submit" disabled={loading}>
-          {loading ? "Salvataggio..." : "Crea prodotto"}
-        </button>
+        <div>
+          <button type="submit" className="btn btn-primary" disabled={loading || !!weightProblem}>
+            {loading ? "Salvataggio..." : "Crea prodotto"}
+          </button>
+        </div>
       </form>
 
-      {error && (
-        <p style={{ color: "crimson", marginTop: 16, whiteSpace: "pre-wrap" }}>
-          {error}
-        </p>
-      )}
+      {error && <p style={{ color: "#ff6b81", marginTop: 16, whiteSpace: "pre-wrap" }}>{error}</p>}
     </main>
   );
 }
+
+const fieldStyle: React.CSSProperties = { display: "grid", gap: 6 };
+
+const hintStyle: React.CSSProperties = { opacity: 0.6, fontSize: 13 };
+
+const warningStyle: React.CSSProperties = { color: "#ff6b81", fontSize: 13 };
