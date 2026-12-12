@@ -95,18 +95,33 @@ export default async function AdminStoreProductsPage() {
           </p>
         </div>
 
-        <Link
-          href="/admin/store-products/new"
-          style={{
-            display: "inline-block",
-            padding: "10px 16px",
-            border: "1px solid #ff0a78",
-            borderRadius: 8,
-            textDecoration: "none",
-          }}
-        >
-          + Nuovo prodotto
-        </Link>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Link
+            href="/admin/coupons"
+            style={{
+              display: "inline-block",
+              padding: "10px 16px",
+              border: "1px solid rgba(255,255,255,0.25)",
+              borderRadius: 8,
+              textDecoration: "none",
+            }}
+          >
+            Coupon
+          </Link>
+
+          <Link
+            href="/admin/store-products/new"
+            style={{
+              display: "inline-block",
+              padding: "10px 16px",
+              border: "1px solid #ff0a78",
+              borderRadius: 8,
+              textDecoration: "none",
+            }}
+          >
+            + Nuovo prodotto
+          </Link>
+        </div>
       </div>
 
       {products.length === 0 ? (
@@ -159,7 +174,7 @@ export default async function AdminStoreProductsPage() {
                         }}
                       />
                     ) : (
-                      <span style={{ opacity: 0.6 }}>—</span>
+                      <span style={{ opacity: 0.6 }}>-</span>
                     )}
                   </td>
 

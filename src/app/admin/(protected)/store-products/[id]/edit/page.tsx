@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireAdminForPage } from "@/lib/admin-auth";
 import EditStoreProductForm from "./EditStoreProductForm";
+import ProductCouponsManager from "./ProductCouponsManager";
 import ProductKeysManager from "./ProductKeysManager";
 import ProductVariantsManager from "./ProductVariantsManager";
 
@@ -81,6 +82,8 @@ export default async function EditStoreProductPage({
         productId={product.id}
         productType={product.type}
       />
+
+      <ProductCouponsManager productId={product.id} />
     </main>
   );
 }
