@@ -51,6 +51,12 @@ export type UserOrder = {
   shipping_city?: string | null;
   shipping_country?: string | null;
   shipping_phone?: string | null;
+  /** Tracking (inserito dall'admin quando spedisce) */
+  shipping_carrier?: string | null;
+  tracking_number?: string | null;
+  tracking_url?: string | null;
+  shipped_at?: string | null;
+  delivered_at?: string | null;
   items?: OrderItem[];
 };
 
@@ -175,12 +181,27 @@ export function formatOrderPrice(value: number | string | null | undefined) {
   }).format(toNumber(value) ?? 0);
 }
 
+/**
+ * Legge le date di Laravel: sia ISO ("2026-12-12T17:15:00.000000Z")
+ * sia "2026-12-12 17:15:00" (salvate in UTC).
+ */
+export function parseOrderDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+    ? `${value.replace(" ", "T")}Z`
+    : value;
+
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatOrderDate(value: string | null | undefined) {
   if (!value) return "-";
 
-  const date = new Date(value);
+  const date = parseOrderDate(value);
 
-  if (Number.isNaN(date.getTime())) return value;
+  if (!date) return value;
 
   return new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
@@ -244,6 +265,12 @@ export function getShippingStatusLabel(status: string | null | undefined): strin
     default:
       return "-";
   }
+}
+
+/** Link di tracking sicuro (solo http/https), altrimenti null */
+export function getSafeTrackingUrl(order: UserOrder): string | null {
+  const url = order.tracking_url?.trim();
+  return url && /^https?:\/\//i.test(url) ? url : null;
 }
 
 /** Nome del prodotto come era al momento dell'acquisto (se manca, quello attuale) */

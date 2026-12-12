@@ -16,6 +16,7 @@ import {
   getOrderPaidDate,
   getOrderStatusLabel,
   getPaymentLabel,
+  getSafeTrackingUrl,
   getShippingStatusLabel,
   isStripePayment,
   orderHasShipping,
@@ -136,6 +137,8 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
   const shippingAmount = toNumber(order.shipping_amount) ?? 0;
   const hasAddress = !!order.shipping_line1 && !!order.shipping_city;
   const hasDigitalItems = items.some((item) => item.product?.type === "digital");
+  const trackingUrl = getSafeTrackingUrl(order);
+  const isShipped = order.shipping_status === "shipped" || order.shipping_status === "delivered";
 
   /** Nome da mostrare sopra una key: quello salvato nell'ordine, se c'è */
   function getKeyProductName(entry: OrderKey): string {
@@ -231,7 +234,7 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
                     <strong>{getOrderItemName(item)}</strong>
                     {variantName ? (
                       <div className="muted" style={{ marginTop: 4 }}>
-                        Variant: {variantName}
+                        Option: {variantName}
                       </div>
                     ) : null}
                     <div className="muted" style={{ marginTop: 4 }}>
@@ -296,6 +299,24 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
               <div style={{ marginTop: 4 }}>
                 {shippingAmount > 0 ? formatOrderPrice(shippingAmount) : "Free"}
               </div>
+
+              {isShipped ? (
+                <>
+                  {order.shipped_at ? (
+                    <>
+                      <div className="muted" style={{ ...labelStyle, marginTop: 14 }}>Shipped on</div>
+                      <div style={{ marginTop: 4 }}>{formatOrderDate(order.shipped_at)}</div>
+                    </>
+                  ) : null}
+
+                  {order.delivered_at ? (
+                    <>
+                      <div className="muted" style={{ ...labelStyle, marginTop: 14 }}>Delivered on</div>
+                      <div style={{ marginTop: 4 }}>{formatOrderDate(order.delivered_at)}</div>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
             </div>
 
             <div>
@@ -330,6 +351,44 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
               )}
             </div>
           </div>
+
+          {isShipped && (order.shipping_carrier || order.tracking_number) ? (
+            <div
+              style={{
+                marginTop: 20,
+                padding: 16,
+                borderRadius: 14,
+                border: "1px solid rgba(90,176,255,0.35)",
+                background: "rgba(90,176,255,0.06)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "grid", gap: 4 }}>
+                {order.shipping_carrier ? (
+                  <div>
+                    <span className="muted">Carrier: </span>
+                    <strong>{order.shipping_carrier}</strong>
+                  </div>
+                ) : null}
+                {order.tracking_number ? (
+                  <div>
+                    <span className="muted">Tracking number: </span>
+                    <code>{order.tracking_number}</code>
+                  </div>
+                ) : null}
+              </div>
+
+              {trackingUrl ? (
+                <a href={trackingUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
+                  Track your parcel
+                </a>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
 

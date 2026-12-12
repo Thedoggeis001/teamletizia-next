@@ -155,6 +155,10 @@ export default async function AdminStoreProductsPage() {
         </div>
 
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Link href="/admin/shipments" style={secondaryButtonStyle}>
+            Ordini da spedire
+          </Link>
+
           <Link href="/admin/coupons" style={secondaryButtonStyle}>
             Coupon
           </Link>
