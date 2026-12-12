@@ -1,9 +1,48 @@
 import Link from "next/link";
 import LogoutButton from "./logout-button";
 
-export default function AdminDashboardPage() {
+type CountsResponse = {
+  counts?: Record<string, number>;
+};
+
+/** Legge i contatori da Laravel; se qualcosa va storto la dashboard si apre lo stesso */
+async function getCounts(path: string): Promise<Record<string, number> | null> {
+  const apiBase = process.env.NEXT_PUBLIC_API_URL?.trim();
+  const adminToken = process.env.LARAVEL_ADMIN_TOKEN?.trim();
+
+  if (!apiBase || !adminToken) return null;
+
+  try {
+    const res = await fetch(`${apiBase}/api/admin${path}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${adminToken}`,
+      },
+      cache: "no-store",
+    });
+
+    if (!res.ok) return null;
+
+    const data: CountsResponse | null = await res.json().catch(() => null);
+    return data?.counts ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export default async function AdminDashboardPage() {
+  const [orderCounts, shipmentCounts] = await Promise.all([
+    getCounts("/orders"),
+    getCounts("/shipments"),
+  ]);
+
+  const toCheck = orderCounts?.attention ?? null;
+  const toShip = shipmentCounts?.to_ship ?? null;
+  const paidOrders = orderCounts?.all ?? null;
+
   return (
-    <main style={{ maxWidth: 1100, margin: "40px auto", padding: "0 16px" }}>
+    <main style={{ maxWidth: 1100, margin: "28px auto 40px", padding: "0 16px" }}>
       <div
         style={{
           marginBottom: 28,
@@ -17,153 +56,178 @@ export default function AdminDashboardPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: 48 }}>Admin</h1>
           <p style={{ marginTop: 10, opacity: 0.8 }}>
-            Pannello di gestione contenuti e catalogo store.
+            Pannello di gestione del negozio e dei contenuti.
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Link
-            href="/admin/login"
-            style={{
-              display: "inline-block",
-              padding: "10px 14px",
-              border: "1px solid rgba(255,255,255,0.15)",
-              borderRadius: 10,
-              textDecoration: "none",
-            }}
-          >
-            Login admin
-          </Link>
-
-          <LogoutButton />
-        </div>
+        <LogoutButton />
       </div>
 
-      <section
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-          gap: 16,
-        }}
-      >
+      <h2 style={sectionTitleStyle}>Negozio</h2>
+
+      <section style={gridStyle}>
+        <AdminCard
+          title="Ordini"
+          description="Tutti gli ordini pagati, controllo delle segnalazioni, note interne e key mancanti."
+          href={toCheck ? "/admin/orders?filter=attention" : "/admin/orders"}
+          cta="Apri ordini"
+          badge={
+            toCheck === null
+              ? null
+              : toCheck > 0
+                ? { text: `${toCheck} da controllare`, tone: "warning" }
+                : { text: `${paidOrders ?? 0} pagati`, tone: "neutral" }
+          }
+        />
+
+        <AdminCard
+          title="Ordini da spedire"
+          description="Pacchi da preparare: indirizzo, contenuto, corriere e tracking."
+          href="/admin/shipments"
+          cta="Apri spedizioni"
+          badge={
+            toShip === null
+              ? null
+              : toShip > 0
+                ? { text: `${toShip} da spedire`, tone: "warning" }
+                : { text: "Niente da spedire", tone: "ok" }
+          }
+        />
+
         <AdminCard
           title="Prodotti store"
-          description="Visualizza, modifica, attiva/disattiva ed elimina i prodotti."
+          description="Prodotti, varianti, magazzino, key digitali e avviso &quot;Only X left&quot;."
           href="/admin/store-products"
-          cta="Apri gestione prodotti"
+          cta="Apri prodotti"
         />
 
         <AdminCard
           title="Nuovo prodotto"
-          description="Crea una nuova scheda prodotto con immagine e dati catalogo."
+          description="Crea una nuova scheda prodotto con immagine, prezzo, peso e quantità."
           href="/admin/store-products/new"
           cta="Crea prodotto"
         />
 
         <AdminCard
-          title="Gestione news"
-          description="Vai alla sezione news dell’admin già esistente."
+          title="Coupon"
+          description="Codici sconto in percentuale o a importo fisso, con date e limiti."
+          href="/admin/coupons"
+          cta="Apri coupon"
+        />
+
+        <AdminCard
+          title="Spedizioni"
+          description="Fasce di peso, prezzi per Italia, Europa e mondo, soglie di spedizione gratuita."
+          href="/admin/shipping"
+          cta="Apri tariffe"
+        />
+      </section>
+
+      <h2 style={{ ...sectionTitleStyle, marginTop: 32 }}>Contenuti e strumenti</h2>
+
+      <section style={gridStyle}>
+        <AdminCard
+          title="News"
+          description="Scrivi, modifica e pubblica le news del sito."
           href="/admin/news"
           cta="Apri news"
         />
 
         <AdminCard
           title="Upload test"
-          description="Area tecnica per test upload e verifiche rapide."
+          description="Area tecnica per provare il caricamento delle immagini."
           href="/admin/upload-test"
           cta="Apri upload test"
         />
       </section>
-
-      <section
-        style={{
-          marginTop: 28,
-          padding: 20,
-          border: "1px solid rgba(255,255,255,0.12)",
-          borderRadius: 16,
-        }}
-      >
-        <h2 style={{ marginTop: 0 }}>Accessi rapidi</h2>
-
-        <div
-          style={{
-            display: "flex",
-            gap: 12,
-            flexWrap: "wrap",
-            marginTop: 12,
-          }}
-        >
-          <QuickLink href="/admin/store-products">Prodotti</QuickLink>
-          <QuickLink href="/admin/store-products/new">Nuovo prodotto</QuickLink>
-          <QuickLink href="/admin/news">News</QuickLink>
-          <QuickLink href="/shop">Apri shop</QuickLink>
-        </div>
-      </section>
     </main>
   );
 }
+
+type Badge = { text: string; tone: "warning" | "ok" | "neutral" };
+
+const BADGE_COLORS: Record<Badge["tone"], string> = {
+  warning: "#ffc400",
+  ok: "#7dff9b",
+  neutral: "rgba(255,255,255,0.7)",
+};
 
 function AdminCard({
   title,
   description,
   href,
   cta,
+  badge = null,
 }: {
   title: string;
   description: string;
   href: string;
   cta: string;
+  badge?: Badge | null;
 }) {
   return (
     <div
       style={{
-        border: "1px solid rgba(255,255,255,0.12)",
+        border: `1px solid ${badge?.tone === "warning" ? "rgba(255,196,0,0.45)" : "rgba(255,255,255,0.12)"}`,
         borderRadius: 18,
         padding: 20,
         background: "rgba(255,255,255,0.02)",
+        display: "flex",
+        flexDirection: "column",
       }}
     >
-      <h2 style={{ marginTop: 0, marginBottom: 10 }}>{title}</h2>
-      <p style={{ opacity: 0.8, lineHeight: 1.5, minHeight: 66 }}>
-        {description}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <h3 style={{ margin: "0 0 10px", fontSize: 22 }}>{title}</h3>
+
+        {badge ? (
+          <span
+            style={{
+              flexShrink: 0,
+              padding: "4px 10px",
+              borderRadius: 999,
+              border: "1px solid currentColor",
+              fontSize: 12,
+              fontWeight: 700,
+              color: BADGE_COLORS[badge.tone],
+            }}
+          >
+            {badge.text}
+          </span>
+        ) : null}
+      </div>
+
+      <p style={{ opacity: 0.8, lineHeight: 1.5, margin: "0 0 14px", flex: 1 }}>
+        {description.replace(/&quot;/g, '"')}
       </p>
 
-      <Link
-        href={href}
-        style={{
-          display: "inline-block",
-          marginTop: 8,
-          padding: "10px 14px",
-          border: "1px solid #ff0a78",
-          borderRadius: 10,
-          textDecoration: "none",
-        }}
-      >
-        {cta}
-      </Link>
+      <div>
+        <Link
+          href={href}
+          style={{
+            display: "inline-block",
+            padding: "10px 14px",
+            border: "1px solid #ff0a78",
+            borderRadius: 10,
+            textDecoration: "none",
+          }}
+        >
+          {cta}
+        </Link>
+      </div>
     </div>
   );
 }
 
-function QuickLink({
-  href,
-  children,
-}: {
-  href: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Link
-      href={href}
-      style={{
-        display: "inline-block",
-        padding: "8px 12px",
-        border: "1px solid rgba(255,255,255,0.15)",
-        borderRadius: 10,
-        textDecoration: "none",
-      }}
-    >
-      {children}
-    </Link>
-  );
-}
+const sectionTitleStyle: React.CSSProperties = {
+  margin: "0 0 14px",
+  fontSize: 14,
+  letterSpacing: "0.12em",
+  textTransform: "uppercase",
+  opacity: 0.6,
+};
+
+const gridStyle: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+  gap: 16,
+};
