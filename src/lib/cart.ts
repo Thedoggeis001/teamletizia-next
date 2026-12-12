@@ -33,6 +33,10 @@ export type CartOrder = {
   status?: string | null;
   total_amount?: number | string | null;
   payment_reference?: string | null;
+  /** Codice sconto applicato (es. "TEST10"), null se nessuno */
+  coupon_code?: string | null;
+  /** Sconto in euro calcolato da Laravel sui soli prodotti scontati */
+  discount_amount?: number | string | null;
   items?: CartItem[];
 };
 
@@ -140,6 +144,12 @@ export function isOrderStillCart(order: CartOrder | null): boolean {
   return !!order && CART_STATUSES.includes(String(order.status ?? "pending"));
 }
 
+function toAmount(value: number | string | null | undefined): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const numeric = typeof value === "string" ? Number(value) : value;
+  return Number.isNaN(numeric) ? 0 : numeric;
+}
+
 export function getCartItemUnitPrice(item: CartItem): number {
   const directUnit = item.unit_price;
 
@@ -172,12 +182,15 @@ export function getCartItemSubtotal(item: CartItem): number {
   return getCartItemUnitPrice(item) * Number(item.quantity || 0);
 }
 
+/** Quantità, totale prodotti, sconto del coupon e totale da pagare */
 export function getCartTotals(order: CartOrder | null) {
   const items = order?.items ?? [];
   const quantity = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  const total = items.reduce((sum, item) => sum + getCartItemSubtotal(item), 0);
+  const subtotal = items.reduce((sum, item) => sum + getCartItemSubtotal(item), 0);
+  const discount = order?.coupon_code ? Math.min(toAmount(order.discount_amount), subtotal) : 0;
+  const total = Math.max(Math.round((subtotal - discount) * 100) / 100, 0);
 
-  return { quantity, total };
+  return { quantity, subtotal, discount, total };
 }
 
 export async function createCart(): Promise<CartOrder> {
@@ -262,6 +275,37 @@ export async function removeCartItem(orderId: number, itemId: number): Promise<C
   }
 
   setStoredCartOrderId(order.id);
+  return order;
+}
+
+/** Applica un codice sconto al carrello. Se non è valido, l'errore contiene il motivo. */
+export async function applyCartCoupon(orderId: number, code: string): Promise<CartOrder> {
+  const result = await apiFetch<CartApiResponse>(`/cart/${orderId}/coupon`, {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+
+  const order = extractOrder(result);
+
+  if (!order?.id) {
+    throw new Error("Could not apply the discount code.");
+  }
+
+  return order;
+}
+
+/** Toglie il codice sconto dal carrello */
+export async function removeCartCoupon(orderId: number): Promise<CartOrder> {
+  const result = await apiFetch<CartApiResponse>(`/cart/${orderId}/coupon`, {
+    method: "DELETE",
+  });
+
+  const order = extractOrder(result);
+
+  if (!order?.id) {
+    throw new Error("Could not remove the discount code.");
+  }
+
   return order;
 }
 
