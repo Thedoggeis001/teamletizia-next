@@ -2,13 +2,15 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { storeApiFetch } from "@/lib/storeApi";
-import AddToCartButton from "@/components/shop/AddToCartButton";
+import AddToCartButton, { type StockStatus } from "@/components/shop/AddToCartButton";
 
 type ProductVariant = {
   id: number;
   name: string;
   price?: number | string | null;
   additional_cost?: number | string | null;
+  stock_status?: StockStatus | null;
+  stock_left?: number | null;
 };
 
 type Product = {
@@ -21,6 +23,9 @@ type Product = {
   type?: string | null;
   is_active?: boolean;
   has_keys?: boolean;
+  stock_status?: StockStatus | null;
+  stock_left?: number | null;
+  is_sold_out?: boolean;
   variants?: ProductVariant[];
 };
 
@@ -44,7 +49,7 @@ function formatPrice(value: number | string | null | undefined) {
     return "Price unavailable";
   }
 
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("en-IE", {
     style: "currency",
     currency: "EUR",
   }).format(numeric);
@@ -62,6 +67,18 @@ function variantPrice(
   const extra = toNumber(variant.additional_cost) ?? 0;
 
   return base + extra;
+}
+
+function stockBadge(status: StockStatus | null | undefined, left: number | null | undefined) {
+  if (status === "out_of_stock") {
+    return <span style={{ color: "#ff6b81", fontSize: 14 }}>Out of stock</span>;
+  }
+
+  if (status === "low_stock" && left) {
+    return <span style={{ color: "#ffc400", fontSize: 14 }}>Only {left} left</span>;
+  }
+
+  return null;
 }
 
 export default async function ProductDetailPage({
@@ -86,8 +103,23 @@ export default async function ProductDetailPage({
 
   const basePrice = product.price ?? product.base_price;
   const isDigital = product.type === "digital";
-  const isSoldOut = isDigital && product.has_keys === false;
+  const isPhysical = product.type === "physical";
+  const variants = product.variants ?? [];
+  const hasVariants = variants.length > 0;
+
+  const isSoldOut = product.is_sold_out ?? (isDigital && product.has_keys === false);
   const isAvailable = product.is_active !== false && !isSoldOut;
+
+  // "Only X left" a livello di prodotto: solo per i fisici senza varianti
+  const productLowStock =
+    isPhysical && !hasVariants && product.stock_status === "low_stock" && product.stock_left
+      ? product.stock_left
+      : null;
+
+  let statusText = "Available";
+  if (isSoldOut) statusText = isPhysical ? "Out of stock" : "Sold out";
+  else if (!isAvailable) statusText = "Unavailable";
+  else if (productLowStock) statusText = `Only ${productLowStock} left`;
 
   return (
     <div className="container" style={{ paddingTop: 40, paddingBottom: 70 }}>
@@ -196,7 +228,13 @@ export default async function ProductDetailPage({
           >
             <div>
               <strong>Status:</strong>{" "}
-              {isSoldOut ? "Sold out" : isAvailable ? "Available" : "Unavailable"}
+              <span
+                style={{
+                  color: isSoldOut ? "#ff6b81" : productLowStock ? "#ffc400" : undefined,
+                }}
+              >
+                {statusText}
+              </span>
             </div>
 
             <div>
@@ -208,14 +246,20 @@ export default async function ProductDetailPage({
                 <strong>Delivery:</strong> digital key, available in your account right after payment
               </div>
             ) : null}
+
+            {isPhysical ? (
+              <div>
+                <strong>Delivery:</strong> shipped to your address; the shipping cost is shown in your cart
+              </div>
+            ) : null}
           </div>
 
-          {product.variants && product.variants.length > 0 ? (
+          {hasVariants ? (
             <div style={{ marginBottom: 24 }}>
-              <h2 style={{ fontSize: 20, marginBottom: 12 }}>Variants</h2>
+              <h2 style={{ fontSize: 20, marginBottom: 12 }}>Options</h2>
 
               <div style={{ display: "grid", gap: 12 }}>
-                {product.variants.map((variant) => (
+                {variants.map((variant) => (
                   <div
                     key={variant.id}
                     className="card"
@@ -225,10 +269,12 @@ export default async function ProductDetailPage({
                       justifyContent: "space-between",
                       alignItems: "center",
                       gap: 12,
+                      opacity: variant.stock_status === "out_of_stock" ? 0.55 : 1,
                     }}
                   >
-                    <div>
+                    <div style={{ display: "grid", gap: 4 }}>
                       <strong>{variant.name}</strong>
+                      {stockBadge(variant.stock_status, variant.stock_left)}
                     </div>
 
                     <div>{formatPrice(variantPrice(variant, basePrice))}</div>
@@ -241,12 +287,13 @@ export default async function ProductDetailPage({
           <AddToCartButton
             productId={product.id}
             disabled={!isAvailable}
-            variants={product.variants ?? []}
+            variants={variants}
+            requireVariant={isPhysical && hasVariants}
           />
 
           {isSoldOut ? (
             <p style={{ marginTop: 12, color: "#ff6b81" }}>
-              This product is currently sold out.
+              {isPhysical ? "This product is currently out of stock." : "This product is currently sold out."}
             </p>
           ) : null}
         </section>

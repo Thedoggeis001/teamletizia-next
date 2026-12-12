@@ -32,6 +32,18 @@ function weightError(weight: string): string | null {
   return null;
 }
 
+/** Quantità: vuota = illimitata, altrimenti intero tra 0 e 1000000 */
+function stockError(stock: string): string | null {
+  if (stock.trim() === "") return null;
+
+  const value = Number(stock);
+
+  if (!Number.isInteger(value) || value < 0) return "La quantità deve essere un numero intero (0 o più).";
+  if (value > 1000000) return "La quantità non può superare 1000000.";
+
+  return null;
+}
+
 export default function NewStoreProductPage() {
   const router = useRouter();
 
@@ -42,12 +54,14 @@ export default function NewStoreProductPage() {
   const [imageUrl, setImageUrl] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [weight, setWeight] = useState("");
+  const [stock, setStock] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isPhysical = type === "physical";
   const weightProblem = isPhysical ? weightError(weight) : null;
+  const stockProblem = isPhysical ? stockError(stock) : null;
 
   function formatError(data: CreateProductError | null): string {
     if (!data) return "Errore creazione prodotto";
@@ -67,8 +81,8 @@ export default function NewStoreProductPage() {
     e.preventDefault();
     setError(null);
 
-    if (weightProblem) {
-      setError(weightProblem);
+    if (weightProblem || stockProblem) {
+      setError(weightProblem ?? stockProblem);
       return;
     }
 
@@ -89,6 +103,8 @@ export default function NewStoreProductPage() {
           is_active: isActive,
           // Obbligatorio per i fisici; i digitali non hanno peso
           weight_grams: isPhysical ? Number(weight) : null,
+          // Vuoto = illimitata; i digitali usano le key
+          stock_quantity: isPhysical && stock.trim() !== "" ? Number(stock) : null,
         }),
       });
 
@@ -160,22 +176,40 @@ export default function NewStoreProductPage() {
         </div>
 
         {isPhysical ? (
-          <div style={fieldStyle}>
-            <label htmlFor="weight">Peso per la spedizione (grammi) *</label>
-            <input
-              id="weight"
-              className="input"
-              inputMode="numeric"
-              value={weight}
-              onChange={(e) => setWeight(e.target.value.replace(/[^\d]/g, ""))}
-              placeholder="Es. 450"
-              required
-              aria-invalid={weightProblem ? true : undefined}
-            />
-            <span style={weightProblem ? warningStyle : hintStyle}>
-              {weightProblem ?? `= ${formatKg(Number(weight))}, imballaggio compreso.`}
-            </span>
-          </div>
+          <>
+            <div style={fieldStyle}>
+              <label htmlFor="weight">Peso per la spedizione (grammi) *</label>
+              <input
+                id="weight"
+                className="input"
+                inputMode="numeric"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value.replace(/[^\d]/g, ""))}
+                placeholder="Es. 450"
+                required
+                aria-invalid={weightProblem ? true : undefined}
+              />
+              <span style={weightProblem ? warningStyle : hintStyle}>
+                {weightProblem ?? `= ${formatKg(Number(weight))}, imballaggio compreso.`}
+              </span>
+            </div>
+
+            <div style={fieldStyle}>
+              <label htmlFor="stock">Quantità in magazzino</label>
+              <input
+                id="stock"
+                className="input"
+                inputMode="numeric"
+                value={stock}
+                onChange={(e) => setStock(e.target.value.replace(/[^\d]/g, ""))}
+                placeholder="Vuoto = illimitata"
+              />
+              <span style={stockProblem ? warningStyle : hintStyle}>
+                {stockProblem ??
+                  "Vuoto = illimitata, 0 = esaurito. Se aggiungerai varianti (es. taglie), la quantità si imposterà su ogni variante."}
+              </span>
+            </div>
+          </>
         ) : null}
 
         <div style={fieldStyle}>
@@ -208,7 +242,11 @@ export default function NewStoreProductPage() {
         </label>
 
         <div>
-          <button type="submit" className="btn btn-primary" disabled={loading || !!weightProblem}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={loading || !!weightProblem || !!stockProblem}
+          >
             {loading ? "Salvataggio..." : "Crea prodotto"}
           </button>
         </div>

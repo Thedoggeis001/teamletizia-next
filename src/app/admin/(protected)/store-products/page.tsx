@@ -2,6 +2,13 @@ import Link from "next/link";
 import { requireAdminForPage } from "@/lib/admin-auth";
 import DeleteProductButton from "./DeleteProductButton";
 import ToggleProductActiveButton from "./ToggleProductActiveButton";
+import LowStockSettings from "./LowStockSettings";
+
+type ProductVariant = {
+  id: number;
+  name: string;
+  stock_quantity?: number | null;
+};
 
 type Product = {
   id: number | string;
@@ -12,6 +19,8 @@ type Product = {
   image_url?: string | null;
   is_active: boolean;
   weight_grams?: number | null;
+  stock_quantity?: number | null;
+  variants?: ProductVariant[];
 };
 
 type LaravelPaginatedProducts = {
@@ -26,6 +35,20 @@ type LaravelResponse = {
   errors?: Record<string, string[]> | null;
   data?: LaravelPaginatedProducts | Product[] | null;
 };
+
+type LaravelSettingsResponse = {
+  data?: { low_stock_threshold?: number | null } | null;
+};
+
+function getConfig() {
+  const apiBase = process.env.NEXT_PUBLIC_API_URL?.trim();
+  const adminToken = process.env.LARAVEL_ADMIN_TOKEN?.trim();
+
+  if (!apiBase) throw new Error("NEXT_PUBLIC_API_URL mancante");
+  if (!adminToken) throw new Error("LARAVEL_ADMIN_TOKEN mancante");
+
+  return { apiBase, adminToken };
+}
 
 function extractProducts(payload: LaravelResponse | null): Product[] {
   if (!payload?.data) return [];
@@ -42,18 +65,9 @@ function extractProducts(payload: LaravelResponse | null): Product[] {
 }
 
 async function getProducts(): Promise<Product[]> {
-  const apiBase = process.env.NEXT_PUBLIC_API_URL?.trim();
-  const adminToken = process.env.LARAVEL_ADMIN_TOKEN?.trim();
+  const { apiBase, adminToken } = getConfig();
 
-  if (!apiBase) {
-    throw new Error("NEXT_PUBLIC_API_URL mancante");
-  }
-
-  if (!adminToken) {
-    throw new Error("LARAVEL_ADMIN_TOKEN mancante");
-  }
-
-  const res = await fetch(`${apiBase}/api/admin/products`, {
+  const res = await fetch(`${apiBase}/api/admin/products?per_page=100`, {
     method: "GET",
     headers: {
       Accept: "application/json",
@@ -72,10 +86,54 @@ async function getProducts(): Promise<Product[]> {
   return extractProducts(data);
 }
 
+/** Soglia "Only X left" (null se non impostata o se non si riesce a leggerla) */
+async function getLowStockThreshold(): Promise<number | null> {
+  try {
+    const { apiBase, adminToken } = getConfig();
+
+    const res = await fetch(`${apiBase}/api/admin/settings`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${adminToken}`,
+      },
+      cache: "no-store",
+    });
+
+    if (!res.ok) return null;
+
+    const data: LaravelSettingsResponse | null = await res.json().catch(() => null);
+    return data?.data?.low_stock_threshold ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Righe del magazzino da mostrare sotto un prodotto fisico */
+function stockLines(product: Product): { label: string; out: boolean }[] {
+  if (product.type !== "physical") return [];
+
+  const variants = product.variants ?? [];
+
+  if (variants.length > 0) {
+    return variants.map((variant) => ({
+      label: `${variant.name}: ${variant.stock_quantity ?? "illimitato"}`,
+      out: variant.stock_quantity === 0,
+    }));
+  }
+
+  return [
+    {
+      label: `Magazzino: ${product.stock_quantity ?? "illimitato"}`,
+      out: product.stock_quantity === 0,
+    },
+  ];
+}
+
 export default async function AdminStoreProductsPage() {
   await requireAdminForPage();
 
-  const products = await getProducts();
+  const [products, lowStockThreshold] = await Promise.all([getProducts(), getLowStockThreshold()]);
 
   return (
     <main style={{ maxWidth: 1100, margin: "40px auto", padding: "0 16px" }}>
@@ -110,6 +168,8 @@ export default async function AdminStoreProductsPage() {
           </Link>
         </div>
       </div>
+
+      <LowStockSettings initialThreshold={lowStockThreshold} />
 
       {products.length === 0 ? (
         <div
@@ -199,6 +259,21 @@ export default async function AdminStoreProductsPage() {
                         </div>
                       )
                     ) : null}
+
+                    {stockLines(product).map((line) => (
+                      <div
+                        key={line.label}
+                        style={{
+                          fontSize: 13,
+                          marginTop: 2,
+                          color: line.out ? "#ff6b81" : undefined,
+                          opacity: line.out ? 1 : 0.6,
+                        }}
+                      >
+                        {line.label}
+                        {line.out ? " (esaurito)" : ""}
+                      </div>
+                    ))}
                   </td>
 
                   <td style={tdStyle}>

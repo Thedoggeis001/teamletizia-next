@@ -10,6 +10,7 @@ type ProductVariant = {
   name: string;
   price?: string | number | null;
   additional_cost?: string | number | null;
+  stock_quantity?: number | null;
 };
 
 type Product = {
@@ -20,6 +21,8 @@ type Product = {
   type: string;
   image_url?: string | null;
   is_active: boolean;
+  weight_grams?: number | null;
+  stock_quantity?: number | null;
   variants?: ProductVariant[];
 };
 
@@ -67,15 +70,18 @@ export default async function EditStoreProductPage({
 
   if (!product) notFound();
 
+  const variants = product.variants ?? [];
+
   return (
     <main style={{ maxWidth: 920, margin: "40px auto", padding: "0 16px" }}>
       <h1>Modifica prodotto</h1>
 
-      <EditStoreProductForm product={product} />
+      <EditStoreProductForm product={product} hasVariants={variants.length > 0} />
 
       <ProductVariantsManager
         productId={product.id}
-        initialVariants={product.variants ?? []}
+        productType={product.type}
+        initialVariants={variants}
       />
 
       <ProductKeysManager

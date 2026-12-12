@@ -13,6 +13,7 @@ type Product = {
   image_url?: string | null;
   is_active: boolean;
   weight_grams?: number | null;
+  stock_quantity?: number | null;
 };
 
 type UpdateProductError = {
@@ -43,7 +44,25 @@ function weightError(weight: string): string | null {
   return null;
 }
 
-export default function EditStoreProductForm({ product }: { product: Product }) {
+/** Quantità: vuota = illimitata, altrimenti intero tra 0 e 1000000 */
+function stockError(stock: string): string | null {
+  if (stock.trim() === "") return null;
+
+  const value = Number(stock);
+
+  if (!Number.isInteger(value) || value < 0) return "La quantità deve essere un numero intero (0 o più).";
+  if (value > 1000000) return "La quantità non può superare 1000000.";
+
+  return null;
+}
+
+export default function EditStoreProductForm({
+  product,
+  hasVariants = false,
+}: {
+  product: Product;
+  hasVariants?: boolean;
+}) {
   const router = useRouter();
 
   const [name, setName] = useState(product.name ?? "");
@@ -55,13 +74,19 @@ export default function EditStoreProductForm({ product }: { product: Product }) 
   const [weight, setWeight] = useState(
     product.weight_grams ? String(product.weight_grams) : ""
   );
+  const [stock, setStock] = useState(
+    product.stock_quantity !== null && product.stock_quantity !== undefined ? String(product.stock_quantity) : ""
+  );
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isPhysical = type === "physical";
+  // Con le varianti la quantità si imposta su ogni variante
+  const showStock = isPhysical && !hasVariants;
   const weightProblem = isPhysical ? weightError(weight) : null;
+  const stockProblem = showStock ? stockError(stock) : null;
 
   function formatError(data: UpdateProductError | null): string {
     if (!data) return "Errore aggiornamento prodotto";
@@ -82,12 +107,17 @@ export default function EditStoreProductForm({ product }: { product: Product }) 
     setMessage(null);
     setError(null);
 
-    if (weightProblem) {
-      setError(weightProblem);
+    if (weightProblem || stockProblem) {
+      setError(weightProblem ?? stockProblem);
       return;
     }
 
     setLoading(true);
+
+    // La quantità del prodotto si invia solo se il campo è visibile
+    const stockPayload = showStock
+      ? { stock_quantity: stock.trim() === "" ? null : Number(stock) }
+      : {};
 
     try {
       const res = await fetch(`/api/admin/store-products/${product.id}`, {
@@ -104,6 +134,7 @@ export default function EditStoreProductForm({ product }: { product: Product }) 
           is_active: isActive,
           // Obbligatorio per i fisici; i digitali non hanno peso
           weight_grams: isPhysical ? Number(weight) : null,
+          ...stockPayload,
         }),
       });
 
@@ -190,6 +221,29 @@ export default function EditStoreProductForm({ product }: { product: Product }) 
         </div>
       ) : null}
 
+      {showStock ? (
+        <div style={fieldStyle}>
+          <label htmlFor="stock">Quantità in magazzino</label>
+          <input
+            id="stock"
+            className="input"
+            inputMode="numeric"
+            value={stock}
+            onChange={(e) => setStock(e.target.value.replace(/[^\d]/g, ""))}
+            placeholder="Vuoto = illimitata"
+          />
+          <span style={stockProblem ? warningStyle : hintStyle}>
+            {stockProblem ?? "Vuoto = illimitata, 0 = esaurito. Scala da sola a ogni ordine pagato."}
+          </span>
+        </div>
+      ) : null}
+
+      {isPhysical && hasVariants ? (
+        <p style={{ ...hintStyle, margin: 0 }}>
+          Questo prodotto ha varianti: la quantità in magazzino si imposta su ogni variante, qui sotto.
+        </p>
+      ) : null}
+
       <div style={fieldStyle}>
         <label>Immagine prodotto</label>
         <ImageUploadClient
@@ -220,7 +274,11 @@ export default function EditStoreProductForm({ product }: { product: Product }) 
       </label>
 
       <div>
-        <button type="submit" className="btn btn-primary" disabled={loading || !!weightProblem}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={loading || !!weightProblem || !!stockProblem}
+        >
           {loading ? "Salvataggio..." : "Salva modifiche"}
         </button>
       </div>

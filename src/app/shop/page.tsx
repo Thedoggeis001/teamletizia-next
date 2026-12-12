@@ -9,6 +9,11 @@ type Product = {
   image_url?: string | null;
   price?: number | string | null;
   base_price?: number | string | null;
+  type?: string | null;
+  is_sold_out?: boolean;
+  stock_status?: "in_stock" | "low_stock" | "out_of_stock" | null;
+  stock_left?: number | null;
+  variants?: { id: number }[];
 };
 
 type ProductsEnvelope =
@@ -34,7 +39,7 @@ async function getProductsSafe(): Promise<Product[]> {
   }
 
   try {
-    const res = await fetch(`${apiUrl}/api/products`, {
+    const res = await fetch(`${apiUrl}/api/products?per_page=100`, {
       cache: "no-store",
       headers: {
         Accept: "application/json",
@@ -79,10 +84,25 @@ async function getProductsSafe(): Promise<Product[]> {
 function formatPrice(value?: number | string | null) {
   const amount = Number(value ?? 0);
 
-  return new Intl.NumberFormat("it-IT", {
+  return new Intl.NumberFormat("en-IE", {
     style: "currency",
     currency: "EUR",
   }).format(Number.isNaN(amount) ? 0 : amount);
+}
+
+/** Etichetta sopra la card: esaurito, oppure "Only X left" (solo prodotti senza varianti) */
+function productBadge(product: Product): { text: string; tone: "out" | "low" } | null {
+  if (product.is_sold_out) {
+    return { text: product.type === "digital" ? "Sold out" : "Out of stock", tone: "out" };
+  }
+
+  const hasVariants = (product.variants ?? []).length > 0;
+
+  if (!hasVariants && product.stock_status === "low_stock" && product.stock_left) {
+    return { text: `Only ${product.stock_left} left`, tone: "low" };
+  }
+
+  return null;
 }
 
 export default async function ShopPage() {
@@ -95,14 +115,13 @@ export default async function ShopPage() {
           <p className="shop-kicker">TEAM LETIZIA STORE</p>
           <h1>Shop</h1>
           <p>
-            Scopri prodotti digitali, edizioni speciali e contenuti acquistabili
-            collegati al tuo account store.
+            Discover digital products, special editions and merchandise, all linked to your store account.
           </p>
         </div>
 
         <div className="shop-hero-actions">
           <Link href="/cart" className="shop-cart-button">
-            Vai al carrello
+            Go to cart
           </Link>
         </div>
       </section>
@@ -115,20 +134,20 @@ export default async function ShopPage() {
         <section className="shop-products-wrap">
           <div className="shop-products-head">
             <div>
-              <p className="shop-products-kicker">Catalogo</p>
-              <h2>Prodotti disponibili</h2>
+              <p className="shop-products-kicker">Catalog</p>
+              <h2>Available products</h2>
             </div>
 
             <span className="shop-products-count">
-              Totale prodotti: {products.length}
+              {products.length} {products.length === 1 ? "product" : "products"}
             </span>
           </div>
 
           {products.length === 0 ? (
             <div className="shop-empty-card">
-              <h3>Nessun prodotto disponibile</h3>
+              <h3>No products yet</h3>
               <p>
-                I prodotti compariranno qui appena saranno disponibili nello store.
+                Products will appear here as soon as they are available in the store.
               </p>
             </div>
           ) : (
@@ -139,10 +158,20 @@ export default async function ShopPage() {
                   : `/shop/products/${product.id}`;
 
                 const price = product.price ?? product.base_price ?? 0;
+                const badge = productBadge(product);
 
                 return (
-                  <article key={product.id} className="shop-product-card">
+                  <article
+                    key={product.id}
+                    className={`shop-product-card${product.is_sold_out ? " is-sold-out" : ""}`}
+                  >
                     <div className="shop-product-media">
+                      {badge ? (
+                        <span className={`shop-product-badge shop-product-badge-${badge.tone}`}>
+                          {badge.text}
+                        </span>
+                      ) : null}
+
                       {product.image_url ? (
                         <img
                           src={product.image_url}
@@ -158,7 +187,7 @@ export default async function ShopPage() {
 
                     <div className="shop-product-body">
                       <h3>{product.name}</h3>
-                      <p>{product.description || "Scopri di più su questo prodotto."}</p>
+                      <p>{product.description || "Find out more about this product."}</p>
 
                       <div className="shop-product-footer">
                         <strong>{formatPrice(price)}</strong>
@@ -374,11 +403,43 @@ export default async function ShopPage() {
                 0 0 34px rgba(233, 30, 99, 0.1);
             }
 
+            .shop-product-card.is-sold-out .shop-product-image,
+            .shop-product-card.is-sold-out .shop-product-placeholder {
+              filter: grayscale(0.8);
+              opacity: 0.6;
+            }
+
             .shop-product-media {
+              position: relative;
               border-radius: 20px;
               overflow: hidden;
               border: 1px solid rgba(233, 30, 99, 0.12);
               background: rgba(255, 255, 255, 0.02);
+            }
+
+            .shop-product-badge {
+              position: absolute;
+              top: 12px;
+              left: 12px;
+              z-index: 2;
+              padding: 6px 12px;
+              border-radius: 999px;
+              font-size: 12px;
+              font-weight: 700;
+              letter-spacing: 0.04em;
+              backdrop-filter: blur(6px);
+            }
+
+            .shop-product-badge-out {
+              background: rgba(255, 107, 129, 0.18);
+              border: 1px solid rgba(255, 107, 129, 0.55);
+              color: #ff6b81;
+            }
+
+            .shop-product-badge-low {
+              background: rgba(255, 196, 0, 0.16);
+              border: 1px solid rgba(255, 196, 0, 0.5);
+              color: #ffc400;
             }
 
             .shop-product-image {
