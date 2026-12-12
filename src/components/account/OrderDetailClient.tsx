@@ -16,9 +16,12 @@ import {
   getOrderPaidDate,
   getOrderStatusLabel,
   getPaymentLabel,
+  getShippingStatusLabel,
   isStripePayment,
+  orderHasShipping,
   toNumber,
 } from "@/lib/orders";
+import { getCountryName } from "@/lib/countries";
 import { isStoreLoggedIn } from "@/lib/storeAuth";
 
 type OrderDetailClientProps = {
@@ -129,6 +132,11 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
   const discount = toNumber(order.discount_amount) ?? 0;
   const realPayment = isStripePayment(order);
 
+  const hasShipping = orderHasShipping(order);
+  const shippingAmount = toNumber(order.shipping_amount) ?? 0;
+  const hasAddress = !!order.shipping_line1 && !!order.shipping_city;
+  const hasDigitalItems = items.some((item) => item.product?.type === "digital");
+
   /** Nome da mostrare sopra una key: quello salvato nell'ordine, se c'è */
   function getKeyProductName(entry: OrderKey): string {
     const item = items.find((i) => i.product_id === entry.product_id);
@@ -169,23 +177,30 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
           }}
         >
           <div className="card" style={{ padding: 14 }}>
-            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Total</div>
+            <div className="muted" style={labelStyle}>Total</div>
             <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
               {formatOrderPrice(order.total_amount)}
             </div>
           </div>
 
           <div className="card" style={{ padding: 14 }}>
-            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Paid on</div>
+            <div className="muted" style={labelStyle}>Paid on</div>
             <div style={{ marginTop: 4 }}>{formatOrderDate(getOrderPaidDate(order))}</div>
           </div>
 
           <div className="card" style={{ padding: 14 }}>
-            <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>Payment</div>
+            <div className="muted" style={labelStyle}>Payment</div>
             <div style={{ marginTop: 4, color: realPayment ? "#7dff9b" : "rgba(255,255,255,0.55)" }}>
               {getPaymentLabel(order)}
             </div>
           </div>
+
+          {hasShipping ? (
+            <div className="card" style={{ padding: 14 }}>
+              <div className="muted" style={labelStyle}>Shipping</div>
+              <div style={{ marginTop: 4 }}>{getShippingStatusLabel(order.shipping_status)}</div>
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -231,66 +246,149 @@ export default function OrderDetailClient({ orderId }: OrderDetailClientProps) {
 
             {discount > 0 ? (
               <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span className="muted">Discount</span>
+                <span className="muted">
+                  Discount{order.coupon_code ? ` (${order.coupon_code})` : ""}
+                </span>
                 <strong>- {formatOrderPrice(discount)}</strong>
               </div>
             ) : null}
+
+            {hasShipping ? (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="muted">Shipping</span>
+                <strong style={{ color: shippingAmount === 0 ? "#7dff9b" : undefined }}>
+                  {shippingAmount > 0 ? formatOrderPrice(shippingAmount) : "Free"}
+                </strong>
+              </div>
+            ) : null}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                paddingTop: 12,
+                borderTop: "1px solid rgba(255,255,255,0.1)",
+              }}
+            >
+              <span>Total</span>
+              <strong>{formatOrderPrice(order.total_amount)}</strong>
+            </div>
           </div>
         )}
       </section>
 
-      <section className="card" style={{ padding: 24 }}>
-        <h3 style={{ marginTop: 0 }}>Digital keys</h3>
+      {hasShipping ? (
+        <section className="card" style={{ padding: 24 }}>
+          <h3 style={{ marginTop: 0 }}>Shipping</h3>
 
-        {digitalKeys.length === 0 ? (
-          <p className="muted">No digital keys for this order.</p>
-        ) : (
-          <div style={{ display: "grid", gap: 12 }}>
-            {digitalKeys.map((entry) => (
-              <article
-                key={entry.id}
-                style={{
-                  border: "1px solid rgba(125,255,155,0.25)",
-                  background: "rgba(125,255,155,0.05)",
-                  borderRadius: 14,
-                  padding: 14,
-                }}
-              >
-                <div className="muted" style={{ fontSize: 12, textTransform: "uppercase" }}>
-                  {getKeyProductName(entry)}
-                </div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: 20,
+            }}
+          >
+            <div>
+              <div className="muted" style={labelStyle}>Status</div>
+              <div style={{ marginTop: 4 }}>{getShippingStatusLabel(order.shipping_status)}</div>
 
-                <div
+              <div className="muted" style={{ ...labelStyle, marginTop: 14 }}>Shipping cost</div>
+              <div style={{ marginTop: 4 }}>
+                {shippingAmount > 0 ? formatOrderPrice(shippingAmount) : "Free"}
+              </div>
+            </div>
+
+            <div>
+              <div className="muted" style={labelStyle}>Ship to</div>
+
+              {hasAddress ? (
+                <address style={{ fontStyle: "normal", marginTop: 4, lineHeight: 1.6 }}>
+                  <strong>{order.shipping_name}</strong>
+                  <br />
+                  {order.shipping_line1}
+                  {order.shipping_line2 ? (
+                    <>
+                      <br />
+                      {order.shipping_line2}
+                    </>
+                  ) : null}
+                  <br />
+                  {order.shipping_postal_code} {order.shipping_city}
+                  <br />
+                  {getCountryName(order.shipping_country)}
+                  {order.shipping_phone ? (
+                    <>
+                      <br />
+                      <span className="muted">{order.shipping_phone}</span>
+                    </>
+                  ) : null}
+                </address>
+              ) : (
+                <p className="muted" style={{ margin: "4px 0 0" }}>
+                  No address saved for this order. We&apos;ll contact you by email.
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {digitalKeys.length > 0 || hasDigitalItems || !hasShipping ? (
+        <section className="card" style={{ padding: 24 }}>
+          <h3 style={{ marginTop: 0 }}>Digital keys</h3>
+
+          {digitalKeys.length === 0 ? (
+            <p className="muted">No digital keys for this order.</p>
+          ) : (
+            <div style={{ display: "grid", gap: 12 }}>
+              {digitalKeys.map((entry) => (
+                <article
+                  key={entry.id}
                   style={{
-                    display: "flex",
-                    gap: 12,
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    marginTop: 8,
+                    border: "1px solid rgba(125,255,155,0.25)",
+                    background: "rgba(125,255,155,0.05)",
+                    borderRadius: 14,
+                    padding: 14,
                   }}
                 >
-                  <code
+                  <div className="muted" style={labelStyle}>
+                    {getKeyProductName(entry)}
+                  </div>
+
+                  <div
                     style={{
-                      wordBreak: "break-all",
-                      fontSize: 15,
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      background: "rgba(0,0,0,0.3)",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      flex: 1,
+                      display: "flex",
+                      gap: 12,
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      marginTop: 8,
                     }}
                   >
-                    {entry.key_value}
-                  </code>
+                    <code
+                      style={{
+                        wordBreak: "break-all",
+                        fontSize: 15,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "rgba(0,0,0,0.3)",
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        flex: 1,
+                      }}
+                    >
+                      {entry.key_value}
+                    </code>
 
-                  <CopyKeyButton value={entry.key_value} />
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+                    <CopyKeyButton value={entry.key_value} />
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }
+
+const labelStyle: React.CSSProperties = { fontSize: 12, textTransform: "uppercase" };

@@ -40,6 +40,37 @@ export type CartOrder = {
   items?: CartItem[];
 };
 
+/** Indirizzo di spedizione (paese = codice ISO a 2 lettere, es. "IT") */
+export type ShippingAddress = {
+  name: string;
+  line1: string;
+  line2?: string | null;
+  postal_code: string;
+  city: string;
+  country: string;
+  phone?: string | null;
+};
+
+/** Preventivo di spedizione calcolato da Laravel */
+export type ShippingQuote = {
+  requires_shipping: boolean;
+  country?: string | null;
+  zone?: string | null;
+  weight_grams?: number | null;
+  cost?: number | string | null;
+  /** Costo da pagare: null se la spedizione non è disponibile */
+  amount?: number | string | null;
+  is_free?: boolean;
+  free_shipping_threshold?: number | string | null;
+  amount_to_free_shipping?: number | string | null;
+};
+
+export type CartShipping = {
+  address: ShippingAddress | null;
+  suggested_address?: ShippingAddress | null;
+  quote: ShippingQuote | null;
+};
+
 type CartApiResponse =
   | CartOrder
   | {
@@ -48,6 +79,12 @@ type CartApiResponse =
       data?: CartOrder | null;
       order?: CartOrder | null;
     };
+
+type ShippingApiResponse = {
+  success?: boolean;
+  message?: string;
+  data?: Partial<CartShipping> | null;
+};
 
 /** Stati in cui l'ordine è ancora "il carrello" del cliente */
 const CART_STATUSES = ["pending", "awaiting_payment"];
@@ -67,6 +104,26 @@ function getAuthHeaders() {
     Accept: "application/json",
     Authorization: `Bearer ${token}`,
   };
+}
+
+/** Messaggio di errore leggibile: prima gli errori dei campi, poi il messaggio generale */
+function getErrorMessage(data: unknown, fallback: string): string {
+  if (data && typeof data === "object") {
+    const payload = data as { errors?: unknown; message?: unknown; error?: unknown };
+
+    if (payload.errors && typeof payload.errors === "object") {
+      const lines = Object.values(payload.errors as Record<string, unknown>)
+        .flat()
+        .filter((line): line is string => typeof line === "string");
+
+      if (lines.length > 0) return lines.join(" ");
+    }
+
+    if (typeof payload.message === "string" && payload.message) return payload.message;
+    if (typeof payload.error === "string" && payload.error) return payload.error;
+  }
+
+  return fallback;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -96,8 +153,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const message = data?.message || data?.error || "Cart request failed.";
-    throw new Error(message);
+    throw new Error(getErrorMessage(data, "Cart request failed."));
   }
 
   return data as T;
@@ -144,7 +200,8 @@ export function isOrderStillCart(order: CartOrder | null): boolean {
   return !!order && CART_STATUSES.includes(String(order.status ?? "pending"));
 }
 
-function toAmount(value: number | string | null | undefined): number {
+/** Converte un importo (numero o testo) in numero; vuoto = 0 */
+export function toCartAmount(value: number | string | null | undefined): number {
   if (value === null || value === undefined || value === "") return 0;
   const numeric = typeof value === "string" ? Number(value) : value;
   return Number.isNaN(numeric) ? 0 : numeric;
@@ -182,15 +239,47 @@ export function getCartItemSubtotal(item: CartItem): number {
   return getCartItemUnitPrice(item) * Number(item.quantity || 0);
 }
 
-/** Quantità, totale prodotti, sconto del coupon e totale da pagare */
-export function getCartTotals(order: CartOrder | null) {
+/** Il carrello contiene prodotti da spedire? */
+export function cartHasPhysicalItems(items: CartItem[] | null | undefined): boolean {
+  return (items ?? []).some((item) => item.product?.type === "physical");
+}
+
+/**
+ * Quantità, totale prodotti, sconto, spedizione e totale da pagare.
+ * shippingAmount: 0 = niente spedizione o gratis; null = non ancora calcolata.
+ */
+export function getCartTotals(order: CartOrder | null, shippingAmount: number | null = 0) {
   const items = order?.items ?? [];
   const quantity = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const subtotal = items.reduce((sum, item) => sum + getCartItemSubtotal(item), 0);
-  const discount = order?.coupon_code ? Math.min(toAmount(order.discount_amount), subtotal) : 0;
-  const total = Math.max(Math.round((subtotal - discount) * 100) / 100, 0);
+  const discount = order?.coupon_code ? Math.min(toCartAmount(order.discount_amount), subtotal) : 0;
+  const productsTotal = Math.max(Math.round((subtotal - discount) * 100) / 100, 0);
+  const shipping = shippingAmount ?? 0;
+  const total = Math.round((productsTotal + shipping) * 100) / 100;
 
-  return { quantity, subtotal, discount, total };
+  return {
+    quantity,
+    subtotal,
+    discount,
+    productsTotal,
+    shipping,
+    shippingKnown: shippingAmount !== null,
+    total,
+  };
+}
+
+/** Nome della zona di spedizione per il cliente */
+export function getShippingZoneLabel(zone: string | null | undefined): string {
+  switch (zone) {
+    case "italy":
+      return "Italy";
+    case "europe":
+      return "Europe";
+    case "world":
+      return "Worldwide";
+    default:
+      return "";
+  }
 }
 
 export async function createCart(): Promise<CartOrder> {
@@ -307,6 +396,49 @@ export async function removeCartCoupon(orderId: number): Promise<CartOrder> {
   }
 
   return order;
+}
+
+/** Indirizzo salvato, indirizzo suggerito (ultimo ordine) e preventivo di spedizione */
+export async function getCartShipping(orderId: number): Promise<CartShipping> {
+  const result = await apiFetch<ShippingApiResponse>(`/cart/${orderId}/shipping`, { method: "GET" });
+
+  if (!result?.data) {
+    throw new Error("Could not load the shipping details.");
+  }
+
+  return {
+    address: result.data.address ?? null,
+    suggested_address: result.data.suggested_address ?? null,
+    quote: result.data.quote ?? null,
+  };
+}
+
+/** Salva l'indirizzo di spedizione e restituisce il nuovo preventivo */
+export async function saveCartShippingAddress(
+  orderId: number,
+  address: ShippingAddress
+): Promise<{ address: ShippingAddress | null; quote: ShippingQuote | null }> {
+  const result = await apiFetch<ShippingApiResponse>(`/cart/${orderId}/shipping-address`, {
+    method: "PUT",
+    body: JSON.stringify({
+      name: address.name,
+      line1: address.line1,
+      line2: address.line2 || null,
+      postal_code: address.postal_code,
+      city: address.city,
+      country: address.country,
+      phone: address.phone || null,
+    }),
+  });
+
+  if (!result?.data) {
+    throw new Error("Could not save the address.");
+  }
+
+  return {
+    address: result.data.address ?? null,
+    quote: result.data.quote ?? null,
+  };
 }
 
 /** Annulla il pagamento in corso: il carrello torna modificabile */

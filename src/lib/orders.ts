@@ -35,10 +35,22 @@ export type UserOrder = {
   status?: string | null;
   total_amount?: number | string | null;
   discount_amount?: number | string | null;
+  coupon_code?: string | null;
   payment_reference?: string | null;
   paid_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  /** Spedizione (solo ordini con prodotti fisici) */
+  shipping_amount?: number | string | null;
+  shipping_zone?: string | null;
+  shipping_status?: string | null;
+  shipping_name?: string | null;
+  shipping_line1?: string | null;
+  shipping_line2?: string | null;
+  shipping_postal_code?: string | null;
+  shipping_city?: string | null;
+  shipping_country?: string | null;
+  shipping_phone?: string | null;
   items?: OrderItem[];
 };
 
@@ -208,6 +220,29 @@ export function getOrderStatusLabel(status: string | null | undefined): string {
       return "Cancelled";
     default:
       return status ?? "-";
+  }
+}
+
+/** L'ordine contiene prodotti da spedire? */
+export function orderHasShipping(order: UserOrder): boolean {
+  return (
+    !!order.shipping_status ||
+    !!order.shipping_country ||
+    (order.items ?? []).some((item) => item.product?.type === "physical")
+  );
+}
+
+/** Stato della spedizione per il cliente */
+export function getShippingStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case "to_ship":
+      return "Preparing for shipment";
+    case "shipped":
+      return "Shipped";
+    case "delivered":
+      return "Delivered";
+    default:
+      return "-";
   }
 }
 
