@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 const LABELS: Record<string, string> = {
   "/admin": "Dashboard",
   "/admin/coupons": "Coupon",
+  "/admin/orders": "Ordini",
   "/admin/shipping": "Spedizioni",
   "/admin/shipments": "Ordini da spedire",
   "/admin/store-products": "Prodotti",
@@ -32,7 +33,7 @@ function safeAdminPath(value: string | null): string | null {
  * Pagina "sopra" quella attuale:
  * /admin/coupons/5/edit -> /admin/coupons
  * /admin/coupons/new    -> /admin/coupons
- * /admin/shipments/12   -> /admin/shipments
+ * /admin/orders/12      -> /admin/orders
  * /admin/coupons        -> /admin
  */
 function parentOf(pathname: string): string | null {
