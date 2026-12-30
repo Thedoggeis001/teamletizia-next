@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
+import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
@@ -12,8 +12,17 @@ const ContactSchema = z.object({
   website: z.string().optional().default(""), // honeypot
 });
 
+/** Accetta solo codici lingua semplici, es. "en", "it", "pt-BR" */
+const LANG_PATTERN = /^[a-z]{2}(-[A-Za-z]{2})?$/;
+
 function normalizeMessage(input: string) {
   return input.replace(/\r\n/g, "\n").trim();
+}
+
+function readLang(value: string | undefined): string | null {
+  if (!value) return null;
+  const lang = value.trim();
+  return LANG_PATTERN.test(lang) ? lang : null;
 }
 
 export async function POST(req: Request) {
@@ -26,49 +35,37 @@ export async function POST(req: Request) {
 
   const parsed = ContactSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
-      { ok: false, error: "Validation error", issues: parsed.error.flatten() },
-      { status: 400 }
-    );
+    return NextResponse.json({ ok: false, error: "Validation error" }, { status: 400 });
   }
 
   const { name, email, message, website } = parsed.data;
 
-  // honeypot: se compilato, fingi success
-  if (website && website.trim().length > 0) {
+  // honeypot: se compilato è un bot, fingiamo che sia andato tutto bene
+  if (website.trim().length > 0) {
     return NextResponse.json({ ok: true }, { status: 200 });
   }
 
-  // ✅ Next 16: cookies() spesso è async -> usiamo await
   const cookieStore = await cookies();
-  const lang = cookieStore.get("tl_lang")?.value ?? null;
-
-  const baseData: any = {
-    name: name.trim(),
-    email: email.trim(),
-    message: normalizeMessage(message),
-  };
+  const lang = readLang(cookieStore.get("tl_lang")?.value);
 
   try {
-    // Provo a salvare anche lang (se esiste nello schema)
-    try {
-      await prisma.contactMessage.create({
-        data: { ...baseData, lang },
-      });
-    } catch (e: any) {
-      const msg = String(e?.message ?? "");
-      // Se "lang" non esiste nel model, riprovo senza
-      if (msg.includes("Unknown arg") || msg.includes("Unknown argument")) {
-        await prisma.contactMessage.create({ data: baseData });
-      } else {
-        throw e;
-      }
-    }
+    await prisma.contactMessage.create({
+      data: {
+        name,
+        email,
+        message: normalizeMessage(message),
+        lang,
+      },
+    });
 
-    return NextResponse.json({ ok: true }, { status: 200, headers: { "Cache-Control": "no-store" } });
-  } catch (e: any) {
-    // Se Prisma sta chiedendo campi required, lo vedrai nel log del terminale
-    console.error("[contact] prisma_error:", e?.message ?? e);
+    return NextResponse.json(
+      { ok: true },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (e: unknown) {
+    // Nel log solo il codice dell'errore, mai nome/email/testo del messaggio
+    const code = (e as { code?: string })?.code ?? "unknown";
+    console.error("[contact] save failed, code:", code);
     return NextResponse.json({ ok: false, error: "Server error" }, { status: 500 });
   }
 }

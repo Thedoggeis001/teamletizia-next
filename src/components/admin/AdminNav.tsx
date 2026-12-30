@@ -1,13 +1,19 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+
+/** Evento lanciato dalla pagina Messaggi quando cambia lo stato letto/non letto */
+export const ADMIN_MESSAGES_CHANGED_EVENT = "admin:messages-changed";
 
 type NavLink = {
   href: string;
   label: string;
   /** true = evidenziato solo sulla pagina esatta (la dashboard) */
   exact?: boolean;
+  /** mostra il numero dei messaggi non letti */
+  showUnread?: boolean;
 };
 
 const LINKS: NavLink[] = [
@@ -18,6 +24,7 @@ const LINKS: NavLink[] = [
   { href: "/admin/coupons", label: "Coupon" },
   { href: "/admin/shipping", label: "Spedizioni" },
   { href: "/admin/news", label: "News" },
+  { href: "/admin/messages", label: "Messaggi", showUnread: true },
 ];
 
 function isActive(pathname: string, link: NavLink): boolean {
@@ -28,6 +35,30 @@ function isActive(pathname: string, link: NavLink): boolean {
 /** Menu fisso in cima a tutte le pagine admin */
 export default function AdminNav() {
   const pathname = usePathname() ?? "";
+  const [unread, setUnread] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadUnread() {
+      try {
+        const res = await fetch("/api/admin/messages/unread-count", { cache: "no-store" });
+        if (!res.ok) return;
+        const data: { unread?: unknown } | null = await res.json().catch(() => null);
+        if (!cancelled && typeof data?.unread === "number") setUnread(data.unread);
+      } catch {
+        // il menu funziona anche senza contatore
+      }
+    }
+
+    loadUnread();
+    window.addEventListener(ADMIN_MESSAGES_CHANGED_EVENT, loadUnread);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ADMIN_MESSAGES_CHANGED_EVENT, loadUnread);
+    };
+  }, [pathname]);
 
   return (
     <nav
@@ -47,6 +78,7 @@ export default function AdminNav() {
 
       {LINKS.map((link) => {
         const active = isActive(pathname, link);
+        const count = link.showUnread && unread ? unread : 0;
 
         return (
           <Link
@@ -64,6 +96,22 @@ export default function AdminNav() {
             }}
           >
             {link.label}
+            {count > 0 ? (
+              <span
+                aria-label={`${count} da leggere`}
+                style={{
+                  marginLeft: 6,
+                  padding: "1px 7px",
+                  borderRadius: 999,
+                  background: "#ffc400",
+                  color: "#000",
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                {count}
+              </span>
+            ) : null}
           </Link>
         );
       })}

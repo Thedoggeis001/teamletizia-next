@@ -1,5 +1,8 @@
 import Link from "next/link";
+import { prisma } from "@/lib/prisma";
 import LogoutButton from "./logout-button";
+
+export const dynamic = "force-dynamic";
 
 type CountsResponse = {
   counts?: Record<string, number>;
@@ -31,10 +34,20 @@ async function getCounts(path: string): Promise<Record<string, number> | null> {
   }
 }
 
+/** Messaggi di contatto non letti (database del sito) */
+async function getUnreadMessages(): Promise<number | null> {
+  try {
+    return await prisma.contactMessage.count({ where: { readAt: null } });
+  } catch {
+    return null;
+  }
+}
+
 export default async function AdminDashboardPage() {
-  const [orderCounts, shipmentCounts] = await Promise.all([
+  const [orderCounts, shipmentCounts, unreadMessages] = await Promise.all([
     getCounts("/orders"),
     getCounts("/shipments"),
+    getUnreadMessages(),
   ]);
 
   const toCheck = orderCounts?.attention ?? null;
@@ -126,6 +139,20 @@ export default async function AdminDashboardPage() {
       <h2 style={{ ...sectionTitleStyle, marginTop: 32 }}>Contenuti e strumenti</h2>
 
       <section style={gridStyle}>
+        <AdminCard
+          title="Messaggi"
+          description="Messaggi arrivati dal modulo Contact: leggi, rispondi via email, elimina."
+          href={unreadMessages ? "/admin/messages?filter=unread" : "/admin/messages"}
+          cta="Apri messaggi"
+          badge={
+            unreadMessages === null
+              ? null
+              : unreadMessages > 0
+                ? { text: `${unreadMessages} da leggere`, tone: "warning" }
+                : { text: "Nessun messaggio nuovo", tone: "ok" }
+          }
+        />
+
         <AdminCard
           title="News"
           description="Scrivi, modifica e pubblica le news del sito."
