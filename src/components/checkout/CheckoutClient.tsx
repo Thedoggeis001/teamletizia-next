@@ -4,39 +4,70 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   CartOrder,
+  EMAIL_NOT_VERIFIED_CODE,
+  cartHasPhysicalItems,
   clearStoredCartOrderId,
   getCart,
   getCartItemSubtotal,
   getCartItemUnitPrice,
-  getStoredCartOrderId,
+  getCartShipping,
   getCartTotals,
+  getShippingZoneLabel,
+  getStoredCartOrderId,
+  toCartAmount,
 } from "@/lib/cart";
-import { isStoreLoggedIn, getStoreToken } from "@/lib/storeAuth";
+import {
+  getStoreMe,
+  getStoreToken,
+  isEmailVerified,
+  isStoreLoggedIn,
+  resendVerificationEmail,
+} from "@/lib/storeAuth";
 
 function formatPrice(value: number) {
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("en-IE", {
     style: "currency",
     currency: "EUR",
   }).format(value);
 }
 
 export default function CheckoutClient() {
+  const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [cart, setCart] = useState<CartOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loggedIn = isStoreLoggedIn();
+  // Spedizione: null = da calcolare (manca l'indirizzo o non si può spedire)
+  const [shippingAmount, setShippingAmount] = useState<number | null>(0);
+  const [shippingZone, setShippingZone] = useState<string | null>(null);
+
+  // Email non confermata
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
       setLoading(true);
       setError(null);
 
-      if (!loggedIn) {
-        setCart(null);
+      const isLogged = isStoreLoggedIn();
+      setLoggedIn(isLogged);
+
+      if (!isLogged) {
         setLoading(false);
         return;
+      }
+
+      // Account: serve sapere se l'email è confermata
+      try {
+        const me = await getStoreMe();
+        setCustomerEmail(me.email);
+        setNeedsVerification(!isEmailVerified(me));
+      } catch {
+        // se non riusciamo a leggere l'account, ci pensa Laravel al momento del pagamento
       }
 
       const orderId = getStoredCartOrderId();
@@ -50,22 +81,63 @@ export default function CheckoutClient() {
       try {
         const order = await getCart(orderId);
         setCart(order);
+
+        if (cartHasPhysicalItems(order.items)) {
+          try {
+            const shipping = await getCartShipping(order.id);
+            const amount = shipping.quote?.amount;
+
+            setShippingAmount(amount === null || amount === undefined ? null : toCartAmount(amount));
+            setShippingZone(shipping.quote?.zone ?? null);
+          } catch {
+            setShippingAmount(null);
+          }
+        } else {
+          setShippingAmount(0);
+        }
       } catch (err) {
         clearStoredCartOrderId();
         setCart(null);
-        setError(err instanceof Error ? err.message : "Errore caricamento checkout");
+        setError(err instanceof Error ? err.message : "Could not load your order.");
       } finally {
         setLoading(false);
       }
     }
 
     load();
-  }, [loggedIn]);
+  }, []);
 
-  const totals = useMemo(() => getCartTotals(cart), [cart]);
+  const hasPhysical = cartHasPhysicalItems(cart?.items);
+  const totals = useMemo(
+    () => getCartTotals(cart, hasPhysical ? shippingAmount : 0),
+    [cart, hasPhysical, shippingAmount]
+  );
+
+  const shippingMissing = hasPhysical && shippingAmount === null;
+  const canPay = !processing && !needsVerification && !shippingMissing;
+
+  async function onResend() {
+    setResending(true);
+    setResendMessage(null);
+
+    try {
+      const result = await resendVerificationEmail();
+
+      if (result.alreadyVerified) {
+        setNeedsVerification(false);
+        setError(null);
+      }
+
+      setResendMessage(result.message);
+    } catch (err) {
+      setResendMessage(err instanceof Error ? err.message : "Could not send the email.");
+    } finally {
+      setResending(false);
+    }
+  }
 
   async function onCheckout() {
-    if (!cart?.id) return;
+    if (!cart?.id || !canPay) return;
 
     setProcessing(true);
     setError(null);
@@ -74,7 +146,7 @@ export default function CheckoutClient() {
       const token = getStoreToken();
 
       if (!token) {
-        throw new Error("Login richiesto");
+        throw new Error("Please log in to complete your order.");
       }
 
       const res = await fetch(`/api/store/stripe/checkout/${cart.id}`, {
@@ -89,36 +161,45 @@ export default function CheckoutClient() {
 
       const data = await res.json().catch(() => null);
 
+      // Email non confermata: mostriamo l'avviso, il carrello resta com'è
+      if (res.status === 403 && data?.code === EMAIL_NOT_VERIFIED_CODE) {
+        setNeedsVerification(true);
+        setProcessing(false);
+        return;
+      }
+
+      if (res.status === 429) {
+        throw new Error("Too many attempts. Please wait a minute and try again.");
+      }
+
       if (!res.ok) {
-        throw new Error(
-          data?.message || data?.error || "Errore creazione sessione Stripe"
-        );
+        throw new Error(data?.message || data?.error || "Could not start the payment. Please try again.");
       }
 
       const url = data?.url ?? data?.data?.url;
 
       if (!url) {
-        throw new Error("URL checkout Stripe mancante");
+        throw new Error("Could not start the payment. Please try again.");
       }
 
       window.location.href = url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Errore checkout");
+      setError(err instanceof Error ? err.message : "Could not start the payment.");
       setProcessing(false);
     }
   }
 
-  if (loading) {
-    return <p>Caricamento checkout...</p>;
+  if (loading || loggedIn === null) {
+    return <p>Loading your order...</p>;
   }
 
   if (!loggedIn) {
     return (
       <section className="card" style={{ padding: 24 }}>
-        <h2 style={{ marginTop: 0 }}>Login richiesto</h2>
-        <p>Effettua il login nello shop prima di completare l’ordine.</p>
+        <h2 style={{ marginTop: 0 }}>Please log in</h2>
+        <p>Log in to the shop before completing your order.</p>
         <Link href="/shop" className="btn btn-primary">
-          Vai allo shop
+          Go to the shop
         </Link>
       </section>
     );
@@ -127,11 +208,11 @@ export default function CheckoutClient() {
   if (!cart || !cart.items || cart.items.length === 0) {
     return (
       <section className="card" style={{ padding: 24 }}>
-        <h2 style={{ marginTop: 0 }}>Nessun ordine da completare</h2>
-        <p>Il carrello è vuoto oppure non esiste un ordine pending attivo.</p>
+        <h2 style={{ marginTop: 0 }}>Nothing to check out</h2>
+        <p>Your cart is empty.</p>
         {error ? <p style={{ color: "#ff6b81" }}>{error}</p> : null}
         <Link href="/shop" className="btn btn-primary">
-          Vai allo shop
+          Go to the shop
         </Link>
       </section>
     );
@@ -141,13 +222,13 @@ export default function CheckoutClient() {
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: "1.3fr 0.7fr",
+        gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
         gap: 24,
         alignItems: "start",
       }}
     >
       <section className="card" style={{ padding: 20 }}>
-        <h2 style={{ marginTop: 0, marginBottom: 18 }}>Riepilogo ordine</h2>
+        <h2 style={{ marginTop: 0, marginBottom: 18 }}>Order summary</h2>
 
         <div style={{ display: "grid", gap: 16 }}>
           {cart.items.map((item) => {
@@ -170,11 +251,9 @@ export default function CheckoutClient() {
                 <div>
                   <h3 style={{ margin: "0 0 6px" }}>{product?.name ?? "Product"}</h3>
                   {variant ? (
-                    <p style={{ margin: "0 0 6px", opacity: 0.75 }}>
-                      Variante: {variant.name}
-                    </p>
+                    <p style={{ margin: "0 0 6px", opacity: 0.75 }}>Variant: {variant.name}</p>
                   ) : null}
-                  <p style={{ margin: 0, opacity: 0.75 }}>Quantità: {item.quantity}</p>
+                  <p style={{ margin: 0, opacity: 0.75 }}>Quantity: {item.quantity}</p>
                 </div>
 
                 <div
@@ -186,8 +265,8 @@ export default function CheckoutClient() {
                     opacity: 0.9,
                   }}
                 >
-                  <span>Prezzo unitario: {formatPrice(unitPrice)}</span>
-                  <strong>Subtotale: {formatPrice(subtotal)}</strong>
+                  <span>Unit price: {formatPrice(unitPrice)}</span>
+                  <strong>Subtotal: {formatPrice(subtotal)}</strong>
                 </div>
               </article>
             );
@@ -196,47 +275,94 @@ export default function CheckoutClient() {
       </section>
 
       <aside className="card" style={{ padding: 20 }}>
-        <h2 style={{ marginTop: 0, marginBottom: 18 }}>Conferma</h2>
+        <h2 style={{ marginTop: 0, marginBottom: 18 }}>Payment</h2>
 
-        <div style={{ display: "grid", gap: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-            <span>Articoli</span>
-            <strong>{totals.quantity}</strong>
-          </div>
+        <div style={{ display: "grid", gap: 10 }}>
+          <Row label={`Products (${totals.quantity})`} value={formatPrice(totals.subtotal)} />
 
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-            <span>Totale</span>
-            <strong>{formatPrice(totals.total)}</strong>
+          {totals.discount > 0 ? (
+            <Row
+              label={`Discount${cart.coupon_code ? ` (${cart.coupon_code})` : ""}`}
+              value={`−${formatPrice(totals.discount)}`}
+            />
+          ) : null}
+
+          {hasPhysical ? (
+            <Row
+              label={`Shipping${shippingZone ? ` (${getShippingZoneLabel(shippingZone)})` : ""}`}
+              value={
+                shippingAmount === null ? "—" : shippingAmount === 0 ? "Free" : formatPrice(shippingAmount)
+              }
+            />
+          ) : null}
+
+          <div style={{ borderTop: "1px solid rgba(255,255,255,0.1)", paddingTop: 10 }}>
+            <Row label="Total" value={formatPrice(totals.total)} strong />
           </div>
         </div>
 
-        <p
-          style={{
-            marginTop: 16,
-            color: "rgba(255,255,255,0.72)",
-            lineHeight: 1.6,
-          }}
-        >
-          Verrai reindirizzato su Stripe per completare il pagamento in modo sicuro.
-        </p>
+        {needsVerification ? (
+          <div
+            role="status"
+            style={{
+              marginTop: 16,
+              padding: "12px 14px",
+              borderRadius: 14,
+              border: "1px solid rgba(255,196,0,0.45)",
+              color: "#ffd966",
+              lineHeight: 1.5,
+              fontSize: 14,
+            }}
+          >
+            <strong>Please confirm your email address before paying.</strong>
+            <div style={{ marginTop: 4, opacity: 0.85 }}>
+              We sent a confirmation link{customerEmail ? ` to ${customerEmail}` : ""}. Your cart is saved.
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={onResend}
+              disabled={resending}
+              style={{ marginTop: 10 }}
+            >
+              {resending ? "Sending..." : "Send the link again"}
+            </button>
+            {resendMessage ? <div style={{ marginTop: 8 }}>{resendMessage}</div> : null}
+          </div>
+        ) : null}
+
+        {shippingMissing ? (
+          <p style={{ marginTop: 16, color: "#ffd966", lineHeight: 1.6 }}>
+            Add your shipping address in the cart before paying.{" "}
+            <Link href="/cart">Go to the cart</Link>
+          </p>
+        ) : (
+          <p style={{ marginTop: 16, color: "rgba(255,255,255,0.72)", lineHeight: 1.6 }}>
+            You will be redirected to Stripe to pay securely.
+          </p>
+        )}
 
         {error ? <p style={{ marginTop: 14, color: "#ff6b81" }}>{error}</p> : null}
 
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 18 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onCheckout}
-            disabled={processing}
-          >
-            {processing ? "Reindirizzamento..." : "Paga con Stripe"}
+          <button type="button" className="btn btn-primary" onClick={onCheckout} disabled={!canPay}>
+            {processing ? "Redirecting..." : "Pay with Stripe"}
           </button>
 
           <Link href="/cart" className="btn">
-            Torna al carrello
+            Back to cart
           </Link>
         </div>
       </aside>
+    </div>
+  );
+}
+
+function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+      <span>{label}</span>
+      {strong ? <strong>{value}</strong> : <span>{value}</span>}
     </div>
   );
 }

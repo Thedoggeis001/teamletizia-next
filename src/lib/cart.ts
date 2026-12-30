@@ -89,6 +89,14 @@ type ShippingApiResponse = {
 /** Stati in cui l'ordine è ancora "il carrello" del cliente */
 const CART_STATUSES = ["pending", "awaiting_payment"];
 
+/** Codice che Laravel manda quando l'email del cliente non è ancora confermata */
+export const EMAIL_NOT_VERIFIED_CODE = "email_not_verified";
+
+/** Errore "email non confermata": il carrello resta com'è */
+export class EmailNotVerifiedError extends Error {
+  readonly code = EMAIL_NOT_VERIFIED_CODE;
+}
+
 function getApiBase() {
   return "/api/store";
 }
@@ -146,10 +154,21 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error("Your session has expired. Please log in again.");
   }
 
-  // Ordine non tuo o non più modificabile: si riparte con un carrello nuovo
   if (res.status === 403) {
+    // Email non confermata: il carrello NON va perso
+    if ((data as { code?: unknown } | null)?.code === EMAIL_NOT_VERIFIED_CODE) {
+      throw new EmailNotVerifiedError(
+        getErrorMessage(data, "Please confirm your email address before paying.")
+      );
+    }
+
+    // Ordine non tuo o non più modificabile: si riparte con un carrello nuovo
     clearStoredCartOrderId();
     throw new Error("This cart is no longer available. Please try again.");
+  }
+
+  if (res.status === 429) {
+    throw new Error("Too many attempts. Please wait a minute and try again.");
   }
 
   if (!res.ok) {

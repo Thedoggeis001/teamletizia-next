@@ -5,6 +5,8 @@ export type StoreUser = {
   name: string;
   email: string;
   is_admin?: boolean;
+  /** null = email non ancora confermata */
+  email_verified_at?: string | null;
 };
 
 type ApiEnvelope<T> = {
@@ -19,6 +21,13 @@ type ApiEnvelope<T> = {
 type AuthPayload = {
   token?: string;
   user?: StoreUser;
+};
+
+export type EmailVerificationParams = {
+  id: string;
+  hash: string;
+  expires: string;
+  signature: string;
 };
 
 function getApiBase() {
@@ -37,19 +46,26 @@ async function parseJson<T>(res: Response): Promise<T | null> {
   }
 }
 
-function getErrorMessage(payload: any, fallback: string) {
-  if (payload?.message) return payload.message;
+/** Messaggio leggibile: prima gli errori dei campi, poi il messaggio generale */
+function getErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === "object") {
+    const data = payload as { errors?: unknown; message?: unknown };
 
-  if (payload?.errors && typeof payload.errors === "object") {
-    const firstKey = Object.keys(payload.errors)[0];
-    const firstValue = firstKey ? payload.errors[firstKey] : null;
-    if (Array.isArray(firstValue) && firstValue.length > 0) {
-      return firstValue[0];
+    if (data.errors && typeof data.errors === "object") {
+      const lines = Object.values(data.errors as Record<string, unknown>)
+        .flat()
+        .filter((line): line is string => typeof line === "string");
+
+      if (lines.length > 0) return lines.join(" ");
     }
+
+    if (typeof data.message === "string" && data.message) return data.message;
   }
 
   return fallback;
 }
+
+const TOO_MANY_ATTEMPTS = "Too many attempts. Please wait a few minutes and try again.";
 
 function getAuthHeaders(includeJson = true): HeadersInit {
   const token = getStoreToken();
@@ -71,17 +87,43 @@ async function authFetch<T>(path: string, init?: RequestInit): Promise<T> {
     cache: "no-store",
   });
 
-  const payload = await parseJson<T & ApiEnvelope<any>>(res);
+  const payload = await parseJson<T & ApiEnvelope<unknown>>(res);
 
   if (res.status === 401 || res.status === 403) {
     clearStoreToken();
   }
 
+  if (res.status === 429) {
+    throw new Error(TOO_MANY_ATTEMPTS);
+  }
+
   if (!res.ok) {
-    throw new Error(getErrorMessage(payload, "Richiesta autenticazione fallita."));
+    throw new Error(getErrorMessage(payload, "Something went wrong. Please try again."));
   }
 
   return (payload ?? {}) as T;
+}
+
+/** Richiesta senza account (password dimenticata, conferma email) */
+async function publicPost(path: string, body: unknown, fallback: string): Promise<ApiEnvelope<unknown>> {
+  const res = await fetch(`${getApiBase()}${path}`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+
+  const payload = await parseJson<ApiEnvelope<unknown>>(res);
+
+  if (res.status === 429) {
+    throw new Error(TOO_MANY_ATTEMPTS);
+  }
+
+  if (!res.ok) {
+    throw new Error(getErrorMessage(payload, fallback));
+  }
+
+  return payload ?? {};
 }
 
 export function getStoreToken(): string | null {
@@ -103,6 +145,11 @@ export function isStoreLoggedIn(): boolean {
   return !!getStoreToken();
 }
 
+/** L'email del cliente è confermata? (serve per pagare) */
+export function isEmailVerified(user: StoreUser | null | undefined): boolean {
+  return !!user?.email_verified_at;
+}
+
 export async function storeLogin(email: string, password: string): Promise<string> {
   const result = await authFetch<ApiEnvelope<AuthPayload>>("/login", {
     method: "POST",
@@ -112,7 +159,7 @@ export async function storeLogin(email: string, password: string): Promise<strin
   const token = result.token ?? result.data?.token;
 
   if (!token) {
-    throw new Error(getErrorMessage(result, "Login fallito: token non restituito."));
+    throw new Error(getErrorMessage(result, "Login failed. Please try again."));
   }
 
   setStoreToken(token);
@@ -138,7 +185,7 @@ export async function storeRegister(
   const token = result.token ?? result.data?.token;
 
   if (!token) {
-    throw new Error(getErrorMessage(result, "Registrazione fallita: token non restituito."));
+    throw new Error(getErrorMessage(result, "Registration failed. Please try again."));
   }
 
   setStoreToken(token);
@@ -154,7 +201,7 @@ export async function getStoreMe(): Promise<StoreUser> {
 
   if (!user) {
     clearStoreToken();
-    throw new Error(getErrorMessage(result, "Impossibile recuperare l'utente autenticato."));
+    throw new Error(getErrorMessage(result, "Could not load your account."));
   }
 
   return user;
@@ -170,4 +217,46 @@ export async function storeLogout(): Promise<void> {
   } finally {
     clearStoreToken();
   }
+}
+
+/** Password dimenticata: la risposta è sempre la stessa, che l'email esista o no */
+export async function requestPasswordReset(email: string): Promise<string> {
+  const result = await publicPost("/forgot-password", { email }, "Could not send the email. Please try again.");
+  return result.message ?? "If an account exists for this email, we have sent a link to reset your password.";
+}
+
+/** Nuova password dal link dell'email (dopo il reset il cliente è disconnesso ovunque) */
+export async function resetPassword(
+  token: string,
+  email: string,
+  password: string,
+  password_confirmation: string
+): Promise<string> {
+  const result = await publicPost(
+    "/reset-password",
+    { token, email, password, password_confirmation },
+    "Could not reset your password. Please try again."
+  );
+
+  clearStoreToken();
+  return result.message ?? "Your password has been reset. You can now log in.";
+}
+
+/** Conferma dell'email dal link (non serve essere connessi) */
+export async function verifyEmail(params: EmailVerificationParams): Promise<string> {
+  const result = await publicPost("/email/verify", params, "This confirmation link is not valid.");
+  return result.message ?? "Your email address is confirmed. Thank you!";
+}
+
+/** Nuovo invio dell'email di conferma (cliente connesso) */
+export async function resendVerificationEmail(): Promise<{ message: string; alreadyVerified: boolean }> {
+  const result = await authFetch<ApiEnvelope<{ already_verified?: boolean }>>("/email/resend", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+
+  return {
+    message: result.message ?? "We sent you a new confirmation link. Check your inbox.",
+    alreadyVerified: Boolean(result.data?.already_verified),
+  };
 }
