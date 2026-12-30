@@ -19,6 +19,7 @@ type NavLink = {
 const LINKS: NavLink[] = [
   { href: "/admin", label: "Dashboard", exact: true },
   { href: "/admin/orders", label: "Ordini" },
+  { href: "/admin/sales", label: "Vendite" },
   { href: "/admin/shipments", label: "Da spedire" },
   { href: "/admin/store-products", label: "Prodotti" },
   { href: "/admin/coupons", label: "Coupon" },
