@@ -15,7 +15,7 @@ function getApiBase(): string {
 export async function forwardJsonToLaravel(
   req: Request,
   path: string,
-  options: { auth?: boolean } = {}
+  options: { auth?: boolean; method?: "POST" | "DELETE" } = {}
 ): Promise<NextResponse> {
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -39,7 +39,7 @@ export async function forwardJsonToLaravel(
 
   try {
     const res = await fetch(`${getApiBase()}/api${path}`, {
-      method: "POST",
+      method: options.method ?? "POST",
       headers,
       body: JSON.stringify(payload ?? {}),
       cache: "no-store",

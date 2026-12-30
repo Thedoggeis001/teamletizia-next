@@ -201,6 +201,19 @@ export default function ShopAuthPanel() {
               </div>
             </Link>
 
+            <Link
+              href="/account/privacy"
+              className="group relative overflow-hidden rounded-[24px] border border-white/12 bg-white/[0.03] p-4 transition duration-200 hover:-translate-y-0.5 hover:bg-white/[0.06]"
+            >
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.05),transparent_35%)] opacity-70" />
+              <div className="relative">
+                <div className="text-sm font-semibold text-white">Privacy &amp; data</div>
+                <div className="mt-1 text-xs leading-5 text-white/60">
+                  Download your data or delete your account
+                </div>
+              </div>
+            </Link>
+
             <button
               type="button"
               onClick={handleLogout}
